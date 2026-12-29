@@ -8,6 +8,7 @@ final class CircleLeadBehaviourTests: XCTestCase {
         let stops = Array(stride(from: 30, through: 120, by: 5))
         XCTAssertEqual(CircleLead.Amount.allCases.map(\.rawValue), stops)
         XCTAssertEqual(CircleLeadSlider.amount(at: 15)?.rawValue, 105)
+        XCTAssertEqual(CircleLeadSlider.labels.map(\.rawValue), [30, 45, 60, 75, 90, 105, 120])
         XCTAssertEqual(CircleLead().milliseconds, 0)
         XCTAssertEqual(CircleLead(isEnabled: true).milliseconds, 60)
         let id = DeskFixture.ilitekID

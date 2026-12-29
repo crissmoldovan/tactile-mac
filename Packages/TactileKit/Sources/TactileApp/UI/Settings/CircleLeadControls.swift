@@ -1,10 +1,10 @@
 import SwiftUI
 import TactileScreens
 
-/// The stops have equal spacing on the control. Their times are closer
-/// together at the long end, where a small adjustment matters most.
+/// Each step is 5 ms. Label every third step so the numbers fit on Check.
 enum CircleLeadSlider {
     static let amounts = CircleLead.Amount.allCases
+    static let labels = amounts.filter { $0.rawValue.isMultiple(of: 15) }
     static let range = 0...Double(amounts.count - 1)
 
     static func index(of amount: CircleLead.Amount) -> Double {
@@ -51,8 +51,8 @@ struct CircleLeadControls: View {
                 .accessibilityLabel(Wording.circleLeadAmount)
                 .accessibilityValue(Wording.circleLeadValue(lead.amount))
                 HStack(spacing: 0) {
-                    ForEach(CircleLeadSlider.amounts, id: \.self) { choice in
-                        if choice != CircleLeadSlider.amounts.first { Spacer(minLength: 0) }
+                    ForEach(CircleLeadSlider.labels, id: \.self) { choice in
+                        if choice != CircleLeadSlider.labels.first { Spacer(minLength: 0) }
                         Button(String(choice.rawValue)) { lead.choice = choice }
                             .buttonStyle(.plain)
                             .frame(width: 20)

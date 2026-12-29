@@ -199,7 +199,7 @@ final class UIRenderTests: XCTestCase {
         let id = UIFixtures.ilitek
         let size = CGSize(width: SettingsView<PreviewModel>.minimumSize.width, height: 1500)
         for enabled in [false, true] {
-            let lead = CircleLead(isEnabled: enabled, choice: .ms110)
+            let lead = CircleLead(isEnabled: enabled, choice: .ms105)
             model.perform(.setCircleLead(id, lead))
             XCTAssertEqual(model.snapshot.touchscreens.first { $0.id == id }?.behaviour.circleLead, lead)
             try render(
@@ -489,7 +489,7 @@ final class UIRenderTests: XCTestCase {
         for _ in 0..<4 { model.touchSetUp() }
         guard case .check? = model.snapshot.setUp?.step else { return XCTFail("Expected Check") }
         try renderSetUp(model.snapshot, name: "check-unadjusted", displays: ["HDMI"], scale: 0.5)
-        model.perform(.setCircleLead(UIFixtures.ilitek, CircleLead(isEnabled: true, choice: .ms100)))
+        model.perform(.setCircleLead(UIFixtures.ilitek, CircleLead(isEnabled: true, choice: .ms105)))
         try renderSetUp(model.snapshot, name: "check-adjusted", displays: ["HDMI"], scale: 0.5)
     }
 

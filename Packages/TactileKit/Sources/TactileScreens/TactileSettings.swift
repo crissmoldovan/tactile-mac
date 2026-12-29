@@ -85,7 +85,10 @@ public struct Pairing: Equatable, Codable, Sendable {
 /// switch lets someone turn it off and later resume at the same amount.
 public struct CircleLead: Equatable, Codable, Sendable {
     public enum Amount: Int, CaseIterable, Codable, Sendable {
-        case ms30 = 30, ms60 = 60, ms90 = 90, ms100 = 100, ms110 = 110, ms120 = 120
+        case ms30 = 30, ms35 = 35, ms40 = 40, ms45 = 45, ms50 = 50
+        case ms55 = 55, ms60 = 60, ms65 = 65, ms70 = 70, ms75 = 75
+        case ms80 = 80, ms85 = 85, ms90 = 90, ms95 = 95, ms100 = 100
+        case ms105 = 105, ms110 = 110, ms115 = 115, ms120 = 120
     }
 
     public var isEnabled: Bool
