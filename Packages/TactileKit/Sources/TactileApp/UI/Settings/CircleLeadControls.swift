@@ -44,6 +44,10 @@ struct CircleLeadControls: View {
                         }
                     }
                 ), in: CircleLeadSlider.range, step: 1)
+                // The title is above. Suppress the Form's leading label column
+                // so the track and the row of stops share the same width.
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
                 .accessibilityLabel(Wording.circleLeadAmount)
                 .accessibilityValue(Wording.circleLeadValue(lead.amount))
                 HStack(spacing: 0) {
@@ -51,6 +55,7 @@ struct CircleLeadControls: View {
                         if choice != CircleLeadSlider.amounts.first { Spacer(minLength: 0) }
                         Button(String(choice.rawValue)) { lead.choice = choice }
                             .buttonStyle(.plain)
+                            .frame(width: 20)
                             .foregroundStyle(choice == lead.amount ? Color.accentColor : Color.secondary)
                             .accessibilityLabel(Wording.circleLeadValue(choice))
                     }
