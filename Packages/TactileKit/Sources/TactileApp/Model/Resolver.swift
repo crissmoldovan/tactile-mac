@@ -107,6 +107,7 @@ public struct Driving: Equatable, Sendable {
     public var oneFinger: OneFingerMode
     public var pointerReturn: PointerReturn
     public var showsCircles: Bool
+    public var circleLead: CircleLead
     /// Which contacts its filter refuses: palms, and touches that start near an edge.
     public var rejection: RejectionRules
     /// Whether three- and four-finger swipes left and right follow the fingers, the general
@@ -115,7 +116,8 @@ public struct Driving: Equatable, Sendable {
 
     public init(
         mapping: TouchMapping, surfaceSizeMM: CGSize, displayFrame: CGRect, displayID: UInt32, options: GestureOptions,
-        oneFinger: OneFingerMode, pointerReturn: PointerReturn, showsCircles: Bool, rejection: RejectionRules = RejectionRules(),
+        oneFinger: OneFingerMode, pointerReturn: PointerReturn, showsCircles: Bool,
+        circleLead: CircleLead = CircleLead(), rejection: RejectionRules = RejectionRules(),
         swipesFollowFingers: Bool = false
     ) {
         self.mapping = mapping
@@ -126,6 +128,7 @@ public struct Driving: Equatable, Sendable {
         self.oneFinger = oneFinger
         self.pointerReturn = pointerReturn
         self.showsCircles = showsCircles
+        self.circleLead = circleLead
         self.rejection = rejection
         self.swipesFollowFingers = swipesFollowFingers
     }
@@ -318,6 +321,7 @@ public enum Resolver {
         screen.pairing = Pairing(display: outcome.display, orientation: outcome.orientation, alignment: outcome.alignment,
                                  displayName: name)
         if purpose != .calibrate { screen.diagonalInches = usableDiagonal(outcome.diagonalInches) }
+        if let lead = outcome.circleLead { screen.circleLead = lead }
         if purpose == .full { screen.wasOfferedSetUp = true }
         settings.touchscreens[id] = screen
         return settings
@@ -390,6 +394,8 @@ public enum Resolver {
             change(id) { $0.pointerReturn = pointerReturn }
         case .setShowsCircles(let id, let isOn):
             change(id) { $0.showsCircles = isOn }
+        case .setCircleLead(let id, let lead):
+            change(id) { $0.circleLead = lead }
         case .setGestures(let id, let gestures):
             // As given, even on a one-finger-only touchscreen: what is stored is what the person
             // set; what is in force is worked out when it drives.
@@ -466,7 +472,7 @@ public enum Resolver {
         case .pair, .unpair, .forget, .setOrientation, .clearCalibration, .setDiagonal:
             return true
         case .setOn, .setTouchscreenOn, .setWhenOff, .rename, .renameDisplay, .setDebugLogging, .askForAccessibility,
-             .setOneFinger, .setPointerReturn, .setShowsCircles, .setGestures, .setRejection, .copyBehaviour,
+             .setOneFinger, .setPointerReturn, .setShowsCircles, .setCircleLead, .setGestures, .setRejection, .copyBehaviour,
              .resetBehaviour, .beginSetUp, .setUpConfirmSize, .setUpRedo, .setUpDone, .cancelSetUp, .declineSetUp,
              .setRecordsFrames, .copyDiagnostics, .setSwipesFollowFingers, .setLaunchAtLogin, .openLoginItemsSettings,
              .beginSetUpMode, .setUpChoose, .setUpBack, .openGestureTester, .closeGestureTester,
@@ -482,7 +488,8 @@ public enum Resolver {
         case .setTouchscreenOn(let id, _), .setWhenOff(let id, _), .rename(let id, _), .pair(let id, _), .unpair(let id),
              .setOrientation(let id, _), .setDiagonal(let id, _), .forget(let id):
             return id
-        case .setOneFinger(let id, _), .setPointerReturn(let id, _), .setShowsCircles(let id, _), .setGestures(let id, _),
+        case .setOneFinger(let id, _), .setPointerReturn(let id, _), .setShowsCircles(let id, _),
+             .setCircleLead(let id, _), .setGestures(let id, _),
              .setRejection(let id, _), .copyBehaviour(_, let id), .resetBehaviour(let id), .clearCalibration(let id),
              .beginSetUp(let id, _), .declineSetUp(let id), .openGestureTester(let id), .beginSupportCheck(let id, _):
             return id
@@ -765,7 +772,7 @@ private struct World {
             options: status.touchOrigin == .mouseInterface ? .oneFingerOnly(keeping: settings.gestures) : settings.gestures,
             oneFinger: oneFingerInForce(screen),
             pointerReturn: settings.pointerReturn,
-            showsCircles: settings.showsCircles,
+            showsCircles: settings.showsCircles, circleLead: settings.circleLead,
             rejection: settings.rejection,
             swipesFollowFingers: inputs.settings.swipesFollowFingers)
         return Outcome(mode: .driving, deviceState: .taken, driving: driving, rule: .paired)
@@ -919,7 +926,7 @@ private struct World {
             behaviour: BehaviourSnapshot(
                 oneFinger: oneFingerInForce(screen), oneFingerChoice: settings.oneFinger,
                 pointerReturn: settings.pointerReturn, showsCircles: settings.showsCircles,
-                gestures: settings.gestures, rejection: settings.rejection,
+                circleLead: settings.circleLead, gestures: settings.gestures, rejection: settings.rejection,
                 reportsPalms: screen.connected?.reportsPalms ?? false,
                 multiFingerAvailable: !notes.contains(.oneFingerOnly)),
             isCalibrated: settings.pairing.map { $0.alignment != .wholeGlass } ?? false,

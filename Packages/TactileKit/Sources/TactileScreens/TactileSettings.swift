@@ -81,6 +81,27 @@ public struct Pairing: Equatable, Codable, Sendable {
     }
 }
 
+/// Visual compensation only. Keeping the last choice separate from the
+/// switch lets someone turn it off and later resume at the same amount.
+public struct CircleLead: Equatable, Codable, Sendable {
+    public enum Amount: Int, CaseIterable, Codable, Sendable {
+        case ms30 = 30, ms35 = 35, ms40 = 40, ms45 = 45, ms50 = 50
+        case ms55 = 55, ms60 = 60, ms65 = 65, ms70 = 70, ms75 = 75
+        case ms80 = 80, ms85 = 85, ms90 = 90, ms95 = 95, ms100 = 100
+        case ms105 = 105, ms110 = 110, ms115 = 115, ms120 = 120
+    }
+
+    public var isEnabled: Bool
+    public var choice: Amount?
+    public var amount: Amount { choice ?? .ms60 }
+    public var milliseconds: Int { isEnabled ? amount.rawValue : 0 }
+
+    public init(isEnabled: Bool = false, choice: Amount? = nil) {
+        self.isEnabled = isEnabled
+        self.choice = choice
+    }
+}
+
 /// One touchscreen's settings. A touchscreen seen for the first time starts from these defaults.
 public struct TouchscreenSettings: Equatable, Codable, Sendable {
     /// The name the person gave it; `nil` for none.
@@ -119,6 +140,7 @@ public struct TouchscreenSettings: Equatable, Codable, Sendable {
     public var pointerReturn = PointerReturn.backWhereItWas
     /// Whether circles show where the fingers are.
     public var showsCircles = true
+    public var circleLead = CircleLead()
     /// Which gestures beyond one finger are on.
     public var gestures = GestureOptions.all
     /// Which contacts it ignores: palms, and touches that start near an edge.
@@ -143,12 +165,13 @@ public struct TouchscreenSettings: Equatable, Codable, Sendable {
     }
 
     /// Takes the behaviour settings from `other`: `oneFinger` (the choice, or the default, as it is),
-    /// `pointerReturn`, `showsCircles`, `gestures`, `rejection` and `whenOff`. Nothing else: not the
+    /// `pointerReturn`, `showsCircles`, `circleLead`, `gestures`, `rejection` and `whenOff`. Nothing else: not the
     /// name, the pairing, `isOn`, the diagonal, `wasOfferedSetUp` or `lastGaveOneFinger`.
     public mutating func copyBehaviour(from other: TouchscreenSettings) {
         oneFinger = other.oneFinger
         pointerReturn = other.pointerReturn
         showsCircles = other.showsCircles
+        circleLead = other.circleLead
         gestures = other.gestures
         rejection = other.rejection
         whenOff = other.whenOff
@@ -169,7 +192,7 @@ public struct TouchscreenSettings: Equatable, Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case customName, lastSeenName, isOn, whenOff, pairing, diagonalInches, oneFinger, oneFingerChosen,
-            lastGaveOneFinger, pointerReturn, showsCircles, gestures, rejection, wasOfferedSetUp
+            lastGaveOneFinger, pointerReturn, showsCircles, circleLeadEnabled, circleLeadMS, gestures, rejection, wasOfferedSetUp
     }
 
     /// Any field that is missing or `null` keeps its default. A diagonal that isn't finite, which a
@@ -190,14 +213,16 @@ public struct TouchscreenSettings: Equatable, Codable, Sendable {
         lastGaveOneFinger = try container.decodeIfPresent(Bool.self, forKey: .lastGaveOneFinger)
         pointerReturn = try container.decodeIfPresent(PointerReturn.self, forKey: .pointerReturn) ?? pointerReturn
         showsCircles = try container.decodeIfPresent(Bool.self, forKey: .showsCircles) ?? showsCircles
+        circleLead.isEnabled = try container.decodeIfPresent(Bool.self, forKey: .circleLeadEnabled) ?? false
+        circleLead.choice = try container.decodeIfPresent(CircleLead.Amount.self, forKey: .circleLeadMS)
         gestures = try container.decodeIfPresent(GestureOptions.self, forKey: .gestures) ?? gestures
         rejection = try container.decodeIfPresent(RejectionRules.self, forKey: .rejection) ?? rejection
         wasOfferedSetUp = try container.decodeIfPresent(Bool.self, forKey: .wasOfferedSetUp) ?? wasOfferedSetUp
     }
 
-    /// Writes every field, leaving out those that are `nil`, as the synthesized encoding would; and
-    /// `oneFingerChosen` beside a one-finger choice, so that a choice of Automatic is read back as a
-    /// choice (see `oneFinger`).
+    /// Omit unset fields and the disabled lead flag for compatibility with older files.
+    /// Keep a chosen amount even when disabled. Store `oneFingerChosen` beside a choice
+    /// so that Automatic is read back as an explicit choice (see `oneFinger`).
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(customName, forKey: .customName)
@@ -213,6 +238,8 @@ public struct TouchscreenSettings: Equatable, Codable, Sendable {
         try container.encodeIfPresent(lastGaveOneFinger, forKey: .lastGaveOneFinger)
         try container.encode(pointerReturn, forKey: .pointerReturn)
         try container.encode(showsCircles, forKey: .showsCircles)
+        if circleLead.isEnabled { try container.encode(true, forKey: .circleLeadEnabled) }
+        try container.encodeIfPresent(circleLead.choice, forKey: .circleLeadMS)
         try container.encode(gestures, forKey: .gestures)
         try container.encode(rejection, forKey: .rejection)
         try container.encode(wasOfferedSetUp, forKey: .wasOfferedSetUp)

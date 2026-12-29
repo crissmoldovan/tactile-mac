@@ -23,10 +23,10 @@ import os
 ///    pointer. `.ignore`: every finger is drawn hollow, and the frame goes no further.
 ///    `.processAfterCancelling(other)`: the touchscreen that had the pointer is cancelled first,
 ///    through `cancelOther`.
-/// 4. The gesture engine turns the frame into actions, and they are carried out.
-/// 5. Circles: the fingers that count solid, the ones the filter refused hollow, and the one finger
-///    whose lift will right-click (the engine's `longPressReady`) ringed, until the engine's next
-///    action, whatever it is. `longPressReady` can come from a tick: the circles are drawn again then.
+/// 4. Draw active contacts before the gesture engine can block on a window lookup. Refused
+///    contacts are hollow. Only solid circles can use visual compensation.
+/// 5. The gesture engine acts on the measured positions. Finish lifts and changes to a right-click
+///    ring after its actions. A tick can also change the ring and trigger a redraw.
 ///
 /// Locations go to the desktop through the mapping; scroll distances are fractions of the display
 /// and become points of the picture's frame. `sessionBegan` hands the pointer keeper the picture's
@@ -162,6 +162,7 @@ public final class TouchPipeline {
         self.constants = constants
         filter = ContactFilter(fingerLimit: driving.options.fingerLimit, rules: driving.rejection)
         waitingForClear = fingersAlreadyDown
+        if driving.showsCircles { outputs.prepareCircles(onDisplay: driving.displayID) }
     }
 
     /// Settings or the display changed while driving. A touch in flight carries on: if where touches
@@ -186,6 +187,9 @@ public final class TouchPipeline {
         if let shown = circlesShownOn, !driving.showsCircles || shown != driving.displayID {
             outputs.hideCircles(onDisplay: shown)
             circlesShownOn = nil
+        }
+        if driving.showsCircles, !previous.showsCircles || previous.displayID != driving.displayID {
+            outputs.prepareCircles(onDisplay: driving.displayID)
         }
         if previous.options != driving.options {
             let when = optionsWaitForClearGlass ? " from the next touch" : ""
@@ -263,8 +267,13 @@ public final class TouchPipeline {
             break
         }
         if observer != nil { observeFrame(fingers, refusedBy: filter, rest: nil, surface: surface, at: frame.time) }
+        // An automatic drag can synchronously ask the window under the finger
+        // what to do. Give the overlay the new position before that lookup.
+        // Wait for the engine on lift or while a right-click ring can be withdrawn.
+        let drawFirst = !isRinged && !live.isEmpty
+        if drawFirst { drawCircles(fingers, hollow: filter.refused) }
         carryOut(process(TouchFrame(time: frame.time, fingers: live, surfaceSize: surface)), at: frame.time)
-        drawCircles(fingers, hollow: filter.refused)
+        if !drawFirst || isRinged { drawCircles(fingers, hollow: filter.refused) }
     }
 
     /// Gives the engine `frame`, recording it first when frames are recorded.
@@ -582,8 +591,10 @@ public final class TouchPipeline {
         if let shown = circlesShownOn, shown != displayID { outputs.hideCircles(onDisplay: shown) }
         let points = Dictionary(fingers.map { ($0.id, $0.location) }, uniquingKeysWith: { first, _ in first })
         let solid = Set(points.keys).subtracting(hollow)
+        let lead = driving.circleLead.milliseconds
+        let motion = lead > 0 ? CircleMotion(time: lastFrameTime, milliseconds: lead) : nil
         outputs.showCircles(points, hollow: hollow.intersection(points.keys), ringed: isRinged ? solid : [],
-                            onDisplay: displayID)
+                            onDisplay: displayID, motion: motion)
         circlesShownOn = displayID
     }
 

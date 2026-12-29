@@ -194,6 +194,21 @@ final class UIRenderTests: XCTestCase {
     }
 
     /// A touchscreen's whole pane, tall enough that nothing scrolls away: the 0.3.0 controls.
+    func testRenderCircleLead() throws {
+        let model = PreviewModel(.desk)
+        let id = UIFixtures.ilitek
+        let size = CGSize(width: SettingsView<PreviewModel>.minimumSize.width, height: 1500)
+        for enabled in [false, true] {
+            let lead = CircleLead(isEnabled: enabled, choice: .ms105)
+            model.perform(.setCircleLead(id, lead))
+            XCTAssertEqual(model.snapshot.touchscreens.first { $0.id == id }?.behaviour.circleLead, lead)
+            try render(
+                SettingsRenderFrame(snapshot: model.snapshot, item: .touchscreen(id))
+                    .frame(width: size.width, height: size.height),
+                size: size, dark: false, name: enabled ? "circle-lead-on" : "circle-lead-off")
+        }
+    }
+
     func testRenderTheWholePane() throws {
         let cases: [(PreviewModel.Variant, TouchscreenID, String)] = [
             (.desk, UIFixtures.ilitek, "ilitek-tp"),
@@ -468,6 +483,16 @@ final class UIRenderTests: XCTestCase {
     }
 
     /// Calibrate Corners… and Test from a pane, outside set-up mode: as before, with Cancel.
+    func testRenderMotionCheck() throws {
+        let model = PreviewModel(.desk)
+        model.perform(.beginSetUp(UIFixtures.ilitek, .calibrate))
+        for _ in 0..<4 { model.touchSetUp() }
+        guard case .check? = model.snapshot.setUp?.step else { return XCTFail("Expected Check") }
+        try renderSetUp(model.snapshot, name: "check-unadjusted", displays: ["HDMI"], scale: 0.5)
+        model.perform(.setCircleLead(UIFixtures.ilitek, CircleLead(isEnabled: true, choice: .ms105)))
+        try renderSetUp(model.snapshot, name: "check-adjusted", displays: ["HDMI"], scale: 0.5)
+    }
+
     func testRenderTheSetUpScreensOutsideTheMode() throws {
         // A test: the check alone, on HDMI.
         let test = PreviewModel(.desk)

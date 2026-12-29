@@ -36,6 +36,59 @@ final class PreviewSetUpTests: XCTestCase {
 
     // MARK: - The desk in 0.3.0
 
+    func testSettingsFollowsOnlyItsOwnCheckDraftUntilCancelOrDone() throws {
+        let model = model()
+        let saved = CircleLead(isEnabled: true, choice: .ms60)
+        let draft = CircleLead(isEnabled: true, choice: .ms105)
+        model.perform(.setCircleLead(ilitek, saved))
+        func displayed(_ id: TouchscreenID) throws -> CircleLead {
+            try touchscreen(id, model).displayedCircleLead(during: model.snapshot.setUp)
+        }
+        for finish in [AppCommand.cancelSetUp, .setUpDone] {
+            model.perform(.beginSetUp(ilitek, .calibrate))
+            for _ in 0..<4 { model.touchSetUp() }
+            XCTAssertEqual(try displayed(ilitek), saved)
+            model.perform(.setCircleLead(ilitek, draft))
+            XCTAssertEqual(try displayed(ilitek), draft)
+            XCTAssertEqual(try displayed(strip), CircleLead())
+            XCTAssertEqual(try touchscreen(ilitek, model).behaviour.circleLead, saved)
+            model.perform(finish)
+            XCTAssertNil(model.snapshot.setUp)
+            XCTAssertEqual(try displayed(ilitek), finish == .cancelSetUp ? saved : draft)
+        }
+    }
+
+    func testCircleLeadOnCheckOnlyChangesItsOwnScreenOnDone() throws {
+        let model = model()
+        let display = try displayID("HDMI", model)
+        func controls() -> [SetUpScreen] {
+            SetUpScreens.plan(model.snapshot).filter { $0.circleLead != nil }
+        }
+        let lead = CircleLead(isEnabled: true, choice: .ms110)
+        model.perform(.beginSetUp(ilitek, .calibrate))
+        XCTAssertTrue(controls().isEmpty)
+        for _ in 0..<4 { model.touchSetUp() }
+        XCTAssertEqual(controls().map(\.displayID), [display])
+        model.perform(.setCircleLead(ilitek, lead))
+        XCTAssertEqual(controls().first?.circleLead, lead)
+        XCTAssertEqual(try touchscreen(ilitek, model).behaviour.circleLead, CircleLead())
+        model.perform(.setUpRedo)
+        XCTAssertTrue(controls().isEmpty)
+        for _ in 0..<4 { model.touchSetUp() }
+        XCTAssertEqual(controls().first?.circleLead, CircleLead())
+        model.perform(.setCircleLead(ilitek, lead))
+        model.perform(.setUpDone)
+        XCTAssertEqual(try touchscreen(ilitek, model).behaviour.circleLead, lead)
+        XCTAssertEqual(try touchscreen(strip, model).behaviour.circleLead, CircleLead())
+        model.perform(.beginSetUp(ilitek, .test))
+        XCTAssertTrue(controls().isEmpty)
+        model.perform(.cancelSetUp)
+        model.perform(.setShowsCircles(ilitek, false))
+        model.perform(.beginSetUp(ilitek, .calibrate))
+        for _ in 0..<4 { model.touchSetUp() }
+        XCTAssertTrue(controls().isEmpty)
+    }
+
     func testTheDesksBehaviour() throws {
         let model = model()
         let defaults = TouchscreenSettings()

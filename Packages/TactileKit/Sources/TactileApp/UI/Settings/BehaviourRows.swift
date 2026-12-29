@@ -6,11 +6,21 @@ import SwiftUI
 import TactileGestures
 import TactileScreens
 
+extension TouchscreenSnapshot {
+    func displayedCircleLead(during setUp: SetUpSnapshot?) -> CircleLead {
+        // Check lets clicks through to Settings. Both controls edit the same draft.
+        guard let setUp, setUp.touchscreen == id, setUp.purpose != .test,
+              case .check = setUp.step, let draft = setUp.circleLead else { return behaviour.circleLead }
+        return draft
+    }
+}
+
 /// Behaviour: what one finger does, where the pointer goes after a touch, and the touch circles.
 /// One finger offers the default first, named with the mode it gives on this touchscreen
 /// (`OneFingerPicker`).
 struct BehaviourSection: View {
     var touchscreen: TouchscreenSnapshot
+    var setUp: SetUpSnapshot?
     var perform: PerformCommand
 
     var body: some View {
@@ -40,6 +50,10 @@ struct BehaviourSection: View {
                 get: { behaviour.showsCircles },
                 set: { perform(.setShowsCircles(id, $0)) }))
                 .toggleStyle(.switch)
+            CircleLeadControls(lead: Binding(
+                get: { touchscreen.displayedCircleLead(during: setUp) },
+                set: { perform(.setCircleLead(id, $0)) }
+            ), showsCircles: behaviour.showsCircles)
         } header: {
             Text(Wording.behaviour)
         }

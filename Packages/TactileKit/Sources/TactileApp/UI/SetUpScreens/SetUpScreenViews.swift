@@ -318,8 +318,8 @@ struct SetUpControls: View {
                 SetUpSizeCard(choices: choices, inSetUpMode: screen.inSetUpMode, checkOffer: screen.check, scale: scale,
                               perform: perform, check: check)
             case .check(let canRedo):
-                SetUpCheckCard(canRedo: canRedo, inSetUpMode: screen.inSetUpMode, checkOffer: screen.check, scale: scale,
-                               perform: perform, check: check)
+                SetUpCheckCard(canRedo: canRedo, inSetUpMode: screen.inSetUpMode, checkOffer: screen.check,
+                               circleLead: screen.circleLead, scale: scale, perform: perform, check: check)
             case .corners, .elsewhere:
                 SetUpCancelCard(isTouched: screen.role.isTouched, inSetUpMode: screen.inSetUpMode,
                                 mouseHint: screen.mouseHint, checkOffer: screen.check, scale: scale, perform: perform,
@@ -608,6 +608,7 @@ struct SetUpCheckCard: View {
     var canRedo: Bool
     var inSetUpMode = false
     var checkOffer: SetUpCheckOffer? = nil
+    var circleLead: CircleLead? = nil
     var scale: CGFloat
     var perform: PerformCommand
     var check: CheckTouchscreen = { _ in }
@@ -617,6 +618,20 @@ struct SetUpCheckCard: View {
             VStack(spacing: 12 * scale) {
                 Text(Wording.setUpCheckInstruction)
                     .font(.system(size: 20 * scale, weight: .semibold))
+                if let circleLead, let checkOffer {
+                    VStack(alignment: .leading, spacing: 8 * scale) {
+                        CircleLeadControls(lead: Binding(
+                            get: { circleLead },
+                            set: { perform(.setCircleLead(checkOffer.touchscreen, $0)) }
+                        ), showsCircles: true)
+                        if circleLead.isEnabled {
+                            Text(Wording.setUpCircleMotion)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(width: 460 * scale, alignment: .leading)
+                }
                 HStack(spacing: 10 * scale) {
                     SetUpCancelButton(inSetUpMode: inSetUpMode, scale: scale, perform: perform)
                     if canRedo {

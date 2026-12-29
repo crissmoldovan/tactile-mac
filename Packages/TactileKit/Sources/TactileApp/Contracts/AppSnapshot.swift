@@ -42,6 +42,7 @@ public struct BehaviourSnapshot: Equatable, Codable, Sendable {
     public var oneFingerChoice: OneFingerMode?
     public var pointerReturn: PointerReturn
     public var showsCircles: Bool
+    public var circleLead: CircleLead
     /// As stored, long-press and rotate included. On a one-finger-only touchscreen the multi-finger
     /// ones are stored but not in force.
     public var gestures: GestureOptions
@@ -57,6 +58,7 @@ public struct BehaviourSnapshot: Equatable, Codable, Sendable {
         oneFingerChoice: OneFingerMode?,
         pointerReturn: PointerReturn,
         showsCircles: Bool,
+        circleLead: CircleLead = CircleLead(),
         gestures: GestureOptions,
         rejection: RejectionRules,
         reportsPalms: Bool,
@@ -66,6 +68,7 @@ public struct BehaviourSnapshot: Equatable, Codable, Sendable {
         self.oneFingerChoice = oneFingerChoice
         self.pointerReturn = pointerReturn
         self.showsCircles = showsCircles
+        self.circleLead = circleLead
         self.gestures = gestures
         self.rejection = rejection
         self.reportsPalms = reportsPalms
@@ -190,8 +193,12 @@ public struct SetUpSnapshot: Equatable, Codable, Sendable {
     public var touchscreenName: String
     public var purpose: SetUpPurpose
     public var step: SetUpStep
+    /// An unsaved adjustment made on Check, discarded with the flow.
+    public var circleLead: CircleLead?
 
-    public init(touchscreen: TouchscreenID, touchscreenName: String, purpose: SetUpPurpose, step: SetUpStep) {
+    public init(touchscreen: TouchscreenID, touchscreenName: String, purpose: SetUpPurpose, step: SetUpStep,
+                circleLead: CircleLead? = nil) {
+        self.circleLead = circleLead
         self.touchscreen = touchscreen
         self.touchscreenName = touchscreenName
         self.purpose = purpose

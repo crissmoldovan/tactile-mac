@@ -423,10 +423,11 @@ final class LivingOnTheMacModelTests: XCTestCase {
         case .clearGestureTester: return 37
         case .beginSupportCheck: return 38
         case .endSupportCheck: return 39
+        case .setCircleLead: return 40
         }
     }
 
-    private static let appCommandCases = 40
+    private static let appCommandCases = 41
 
     /// The final review's item 4: nothing asks macOS to launch Tactile at login but the switch.
     /// Whatever the system says of it, the conditions see no request after `start`, nor after one of
@@ -439,6 +440,7 @@ final class LivingOnTheMacModelTests: XCTestCase {
             .setDiagonal(ilitek, inches: 23.8), .forget(TouchscreenID(rawValue: "1111:2222:gone")),
             .renameDisplay(uuid: Desk.hdmi.uuid, to: "Top"), .setDebugLogging(false), .askForAccessibility,
             .setOneFinger(ilitek, .automatic), .setPointerReturn(ilitek, .backWhereItWas), .setShowsCircles(ilitek, true),
+            .setCircleLead(ilitek, CircleLead(isEnabled: true, choice: .ms110)),
             .setGestures(ilitek, .all), .setRejection(ilitek, RejectionRules()), .copyBehaviour(from: ilitek, to: strip),
             .resetBehaviour(strip), .clearCalibration(ilitek), .beginSetUp(ilitek, .calibrate),
             .setUpConfirmSize(inches: nil), .setUpRedo, .setUpDone, .cancelSetUp, .declineSetUp(ilitek),

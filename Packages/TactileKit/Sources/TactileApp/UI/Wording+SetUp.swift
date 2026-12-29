@@ -202,6 +202,8 @@ extension Wording {
     // MARK: - Check
 
     public static let setUpCheckInstruction = "Touch anywhere to see where it lands."
+    public static let setUpCircleMotion =
+        "Drag, stop and turn back. If the circle trails, try more. If it passes your finger, try less."
     public static let setUpRedo = "Redo"
     public static let setUpDone = "Done"
 }

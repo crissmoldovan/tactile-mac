@@ -662,6 +662,59 @@ final class SetUpModelTests: XCTestCase {
         XCTAssertEqual(full.savedSettings()?.touchscreens[ilitek]?.pairing?.display, DisplayIdentity(Desk.hdmi))
     }
 
+    func testCircleLeadPreviewUsesReportsAndCancelsWithoutSaving() throws {
+        let harness = try deskHarness(self)
+        let before = try Data(contentsOf: harness.settingsURL)
+        harness.model.perform(.beginSetUp(ilitek, .calibrate))
+        tapCorners(on: Desk.hdmi, harness)
+        for choice in CircleLead.Amount.allCases {
+            let lead = CircleLead(isEnabled: true, choice: choice)
+            harness.model.perform(.setCircleLead(ilitek, lead))
+            let t = harness.clock + 0.1
+            harness.send([glassFrame(t, (1, 0.5, 0.5)), glassFrame(t + 0.01, (1, 0.52, 0.5)),
+                          glassFrame(t + 0.02)], from: Desk.ilitekHandle)
+            XCTAssertEqual(harness.outputs.circleMotions.last?.milliseconds, choice.rawValue)
+            XCTAssertEqual(harness.outputs.circleMotions.last?.time, t + 0.01)
+            XCTAssertEqual(try Data(contentsOf: harness.settingsURL), before)
+        }
+        harness.model.perform(.cancelSetUp)
+        XCTAssertEqual(try Data(contentsOf: harness.settingsURL), before)
+        XCTAssertTrue(harness.outputs.events.isEmpty)
+    }
+
+    func testCircleLeadSavesOnlyAfterAcceptedDone() throws {
+        let harness = try deskHarness(self)
+        let lead = CircleLead(isEnabled: true, choice: try XCTUnwrap(CircleLead.Amount(rawValue: 105)))
+        harness.model.perform(.beginSetUp(ilitek, .calibrate))
+        tapCorners(on: Desk.hdmi, harness)
+        harness.model.perform(.setCircleLead(ilitek, lead))
+        harness.model.perform(.setUpDone)
+        XCTAssertNotNil(step(harness))
+        XCTAssertEqual(harness.savedSettings()?.touchscreens[ilitek]?.circleLead, CircleLead())
+        lookAtTheCheck(harness)
+        harness.model.perform(.setUpDone)
+        XCTAssertEqual(harness.savedSettings()?.touchscreens[ilitek]?.circleLead, lead)
+        XCTAssertEqual(harness.savedSettings()?.touchscreens[strip]?.circleLead, CircleLead())
+        XCTAssertTrue(harness.outputs.events.isEmpty)
+    }
+
+    func testCircleLeadDuringFullSetupBackAndDone() throws {
+        let harness = try deskHarness(self)
+        let lead = CircleLead(isEnabled: true, choice: .ms100)
+        pairAndFit(Desk.hdmi, harness)
+        harness.model.perform(.setUpConfirmSize(inches: 23.8))
+        harness.model.perform(.setCircleLead(ilitek, lead))
+        harness.model.perform(.setUpBack)
+        XCTAssertEqual(harness.savedSettings()?.touchscreens[ilitek]?.circleLead, CircleLead())
+        pairAndFit(Desk.hdmi, harness)
+        harness.model.perform(.setUpConfirmSize(inches: 23.8))
+        harness.model.perform(.setCircleLead(ilitek, lead))
+        lookAtTheCheck(harness)
+        harness.model.perform(.setUpDone)
+        XCTAssertEqual(harness.savedSettings()?.touchscreens[ilitek]?.circleLead, lead)
+        XCTAssertTrue(harness.outputs.events.isEmpty)
+    }
+
     func testTestOnly() throws {
         let harness = try deskHarness(self)
         let before = try Data(contentsOf: harness.settingsURL)
