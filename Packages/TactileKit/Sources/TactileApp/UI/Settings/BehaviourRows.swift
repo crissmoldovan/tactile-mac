@@ -8,7 +8,10 @@ import TactileScreens
 
 extension TouchscreenSnapshot {
     func displayedCircleLead(during setUp: SetUpSnapshot?) -> CircleLead {
-        behaviour.circleLead
+        // Check lets clicks through to Settings. Both controls edit the same draft.
+        guard let setUp, setUp.touchscreen == id, setUp.purpose != .test,
+              case .check = setUp.step, let draft = setUp.circleLead else { return behaviour.circleLead }
+        return draft
     }
 }
 
