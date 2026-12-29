@@ -43,6 +43,10 @@ If Tactile says Accessibility access is missing while it is switched on in Syste
 
 Quit any other program that reads the touchscreen, such as Touch Up, before you use Tactile: two programs reading one touchscreen would make every touch happen twice. Tactile warns you if Touch Up is running.
 
+If the touch circle trails your finger, select the touchscreen in Settings and turn on **Circle keeps up with the finger** under **Behaviour**. It starts off. Adjust **How far ahead** from 30 to 120 ms in 5 ms steps. Drag steadily, stop and reverse direction. If the circle passes your finger, try a lower value. Only the circle moves ahead. Taps, drags and gestures still use the reported touch position.
+
+You can also try the adjustment at **Check** during setup or corner calibration. Drag on the touchscreen and use the mouse or keyboard to adjust the slider. **Done** saves the setting for that touchscreen.
+
 Tactile keeps its settings in `~/Library/Application Support/Tactile/settings.json`. Its log is in the unified log:
 
 ```sh
