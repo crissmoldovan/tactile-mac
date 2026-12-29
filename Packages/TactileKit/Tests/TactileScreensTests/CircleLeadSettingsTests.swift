@@ -25,7 +25,7 @@ final class CircleLeadSettingsTests: XCTestCase {
     func testChoiceSurvivesSavingWhenCirclesOrLeadAreOff() throws {
         let enabled = try read(#"{"circleLeadEnabled":true}"#)
         XCTAssertEqual(try fields(enabled)["circleLeadEnabled"] as? Bool, true)
-        for choice in [30, 60, 90, 100, 110, 120] {
+        for choice in stride(from: 30, through: 120, by: 5) {
             let disabled = try read(#"{"showsCircles":false,"circleLeadMS":\#(choice)}"#)
             XCTAssertEqual(try fields(disabled)["circleLeadMS"] as? Int, choice)
             let saved = try JSONEncoder().encode(disabled)
@@ -46,7 +46,9 @@ final class CircleLeadSettingsTests: XCTestCase {
 
     func testUnknownChoicesAndWrongTypesAreRejected() {
         XCTAssertThrowsError(try read(#"{"circleLeadMS":"unknown"}"#))
-        XCTAssertThrowsError(try read(#"{"circleLeadMS":75}"#))
+        for value in [25, 104, 106, 125] {
+            XCTAssertThrowsError(try read(#"{"circleLeadMS":\#(value)}"#))
+        }
         XCTAssertThrowsError(try read(#"{"circleLeadEnabled":42}"#))
     }
 }

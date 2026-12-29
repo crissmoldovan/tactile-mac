@@ -684,7 +684,7 @@ final class SetUpModelTests: XCTestCase {
 
     func testCircleLeadSavesOnlyAfterAcceptedDone() throws {
         let harness = try deskHarness(self)
-        let lead = CircleLead(isEnabled: true, choice: .ms110)
+        let lead = CircleLead(isEnabled: true, choice: try XCTUnwrap(CircleLead.Amount(rawValue: 105)))
         harness.model.perform(.beginSetUp(ilitek, .calibrate))
         tapCorners(on: Desk.hdmi, harness)
         harness.model.perform(.setCircleLead(ilitek, lead))

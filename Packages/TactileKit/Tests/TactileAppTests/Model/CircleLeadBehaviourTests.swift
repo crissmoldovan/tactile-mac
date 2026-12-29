@@ -4,9 +4,10 @@ import TactileScreens
 import XCTest
 
 final class CircleLeadBehaviourTests: XCTestCase {
-    func testSixSliderPositionsAndRememberedAmount() throws {
-        let stops = [30, 60, 90, 100, 110, 120]
+    func testFiveMillisecondStepsAndRememberedAmount() throws {
+        let stops = Array(stride(from: 30, through: 120, by: 5))
         XCTAssertEqual(CircleLead.Amount.allCases.map(\.rawValue), stops)
+        XCTAssertEqual(CircleLeadSlider.amount(at: 15)?.rawValue, 105)
         XCTAssertEqual(CircleLead().milliseconds, 0)
         XCTAssertEqual(CircleLead(isEnabled: true).milliseconds, 60)
         let id = DeskFixture.ilitekID
@@ -30,7 +31,7 @@ final class CircleLeadBehaviourTests: XCTestCase {
         }
         XCTAssertNil(CircleLeadSlider.amount(at: .nan))
         XCTAssertNil(CircleLeadSlider.amount(at: -1))
-        XCTAssertNil(CircleLeadSlider.amount(at: 6))
+        XCTAssertNil(CircleLeadSlider.amount(at: Double(stops.count)))
     }
 
     func testSavedChoiceAffectsOnlyTheSelectedScreenAndItsDrawing() throws {

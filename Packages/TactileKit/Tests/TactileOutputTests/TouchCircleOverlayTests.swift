@@ -62,7 +62,7 @@ final class TouchCircleOverlayTests: XCTestCase {
     func testSteadyDragWithIrregularReportsAndSmallSpatialNoise() {
         let intervals = [0.010, 0.011, 0.009, 0.010, 0.008, 0.012]
         let jitter = [0.0, 0.3, -0.5, 0.2, 0.4, -0.4, 0.0]
-        for lead in [30, 60, 90, 100, 110, 120] {
+        for lead in stride(from: 30, through: 120, by: 5) {
             var prediction = CirclePrediction()
             var time = 0.0
             var previous = 0.0
@@ -91,7 +91,7 @@ final class TouchCircleOverlayTests: XCTestCase {
     }
 
     func testFilteredLeadRampsUpAndReturnsInThreeReports() throws {
-        for lead in [30, 60, 90, 100, 110, 120] {
+        for lead in stride(from: 30, through: 120, by: 5) {
             var prediction = CirclePrediction()
             var last: CGFloat = 0
             for i in 0...20 {
