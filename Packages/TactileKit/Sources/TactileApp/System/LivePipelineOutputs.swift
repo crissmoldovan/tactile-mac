@@ -80,7 +80,10 @@ public final class LivePipelineOutputs: PipelineOutputs {
 
     static func circleScreen<Screen>(_ displayID: UInt32, in screens: inout [UInt32: Screen],
                                      refresh: () -> [UInt32: Screen]) -> Screen? {
-        screens[displayID]
+        if let screen = screens[displayID] { return screen }
+        // Check can draw before a paired touchscreen has prepared any overlay.
+        screens = refresh()
+        return screens[displayID]
     }
 
     public func hideCircles(onDisplay displayID: UInt32) {
