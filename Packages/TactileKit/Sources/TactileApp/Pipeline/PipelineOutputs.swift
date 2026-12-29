@@ -24,10 +24,17 @@ public protocol PipelineOutputs: AnyObject {
     /// Drag or scroll, for a finger that starts moving from `point`, a global desktop point, over a
     /// window of the app `pid`: asked of that app alone.
     func intent(atDesktopPoint point: CGPoint, inApp pid: pid_t) -> OneFingerIntent
+    /// Get the overlay ready without putting a window on screen.
+    func prepareCircles(onDisplay displayID: UInt32)
     /// Shows a circle at each finger on display `displayID`, at display points 0…1, and fades out
     /// the circles of fingers no longer listed. The contact IDs in `hollow` are drawn hollow; those
     /// in `ringed` carry a ring outside the circle: lifting that finger now will right-click.
     func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, onDisplay displayID: UInt32)
     /// Fades out every circle on display `displayID`.
     func hideCircles(onDisplay displayID: UInt32)
+}
+
+public extension PipelineOutputs {
+    /// Outputs without a window have nothing to prepare.
+    func prepareCircles(onDisplay displayID: UInt32) {}
 }

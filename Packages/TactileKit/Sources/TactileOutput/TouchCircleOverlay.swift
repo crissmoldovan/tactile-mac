@@ -71,6 +71,7 @@ public final class TouchCircleOverlay {
     }
 
     private var window: NSWindow?
+    private var ordered = false
     /// The circles on `window`, by contact ID.
     private var circles: [Int: Circle] = [:]
     /// Makes each circle's layer. Tests pass one that records what is written to it.
@@ -82,6 +83,12 @@ public final class TouchCircleOverlay {
 
     init(makeLayer: @escaping () -> CAShapeLayer) {
         self.makeLayer = makeLayer
+    }
+
+    /// Allocate the backing window while the touchscreen is being set up for input.
+    /// It stays off screen until there is a finger to draw.
+    public func prepare(on screen: NSScreen) {
+        _ = window(on: screen)
     }
 
     /// Shows a circle at each finger and fades out the circles of fingers that lifted. Only what
@@ -96,7 +103,12 @@ public final class TouchCircleOverlay {
     ///     0.1 s. A finger that is also hollow gets no ring.
     ///   - screen: the touchscreen's display.
     public func show(fingers: [Int: CGPoint], hollow: Set<Int> = [], ringed: Set<Int> = [], on screen: NSScreen) {
-        guard let root = window(on: screen).contentView?.layer else { return }
+        let overlay = window(on: screen)
+        if !ordered, !fingers.isEmpty {
+            overlay.orderFrontRegardless()
+            ordered = true
+        }
+        guard let root = overlay.contentView?.layer else { return }
         draw(fingers: fingers, hollow: hollow, ringed: ringed, in: root)
     }
 
@@ -149,6 +161,7 @@ public final class TouchCircleOverlay {
     public func close() {
         window?.orderOut(nil)
         window = nil
+        ordered = false
         circles.removeAll()
     }
 
@@ -169,7 +182,6 @@ public final class TouchCircleOverlay {
         let content = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
         content.wantsLayer = true
         overlay.contentView = content
-        overlay.orderFrontRegardless()
         window = overlay
         return overlay
     }

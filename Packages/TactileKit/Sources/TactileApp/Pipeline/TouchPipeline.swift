@@ -162,6 +162,7 @@ public final class TouchPipeline {
         self.constants = constants
         filter = ContactFilter(fingerLimit: driving.options.fingerLimit, rules: driving.rejection)
         waitingForClear = fingersAlreadyDown
+        if driving.showsCircles { outputs.prepareCircles(onDisplay: driving.displayID) }
     }
 
     /// Settings or the display changed while driving. A touch in flight carries on: if where touches
@@ -186,6 +187,9 @@ public final class TouchPipeline {
         if let shown = circlesShownOn, !driving.showsCircles || shown != driving.displayID {
             outputs.hideCircles(onDisplay: shown)
             circlesShownOn = nil
+        }
+        if driving.showsCircles, !previous.showsCircles || previous.displayID != driving.displayID {
+            outputs.prepareCircles(onDisplay: driving.displayID)
         }
         if previous.options != driving.options {
             let when = optionsWaitForClearGlass ? " from the next touch" : ""

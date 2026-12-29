@@ -151,6 +151,7 @@ final class OutputsRecord {
     var arrowHidden: [Bool] = []
     var warps: [CGPoint] = []
     var circles: [CircleCall] = []
+    var preparedDisplays: [UInt32] = []
     var intentQuestions: [CGPoint] = []
     /// The app each of those questions went to.
     var intentApps: [pid_t] = []
@@ -262,6 +263,10 @@ final class RecordingOutputs: PipelineOutputs {
     func app(atDesktopPoint point: CGPoint) -> AppUnderPoint? {
         record.appQuestions.append(point)
         return appAnswer(point)
+    }
+
+    func prepareCircles(onDisplay displayID: UInt32) {
+        record.preparedDisplays.append(displayID)
     }
 
     func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, onDisplay displayID: UInt32) {

@@ -8,7 +8,7 @@ import TactileOutput
 import TactileScreens
 
 /// The real event sender, pointer keeper, arbiter and element resolver, the Dock-swipe sender, and
-/// one circle overlay per display, made when circles are first shown there and closed when its
+/// one circle overlay per display, prepared before the first touch and closed when its
 /// display goes. Thin: every decision is the pipeline's.
 ///
 /// The Dock-swipe sender posts at its own tap (`DockSwipeSender.tap`, the session tap) and reads
@@ -26,6 +26,7 @@ public final class LivePipelineOutputs: PipelineOutputs {
     private let dockSwipeWaits: DockSwipeWaits
     private let resolver = ElementResolver()
     private var overlays: [UInt32: TouchCircleOverlay] = [:]
+    private var screens: [UInt32: NSScreen] = [:]
     private var observer: NSObjectProtocol?
 
     public init() {
@@ -41,7 +42,7 @@ public final class LivePipelineOutputs: PipelineOutputs {
         observer = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.closeOverlaysOfDisplaysGone() }
+            MainActor.assumeIsolated { self?.screensChanged() }
         }
     }
 
@@ -57,14 +58,23 @@ public final class LivePipelineOutputs: PipelineOutputs {
         resolver.intent(at: point, inApp: pid)
     }
 
-    public func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, onDisplay displayID: UInt32) {
-        guard let screen = Self.screen(for: displayID) else {
-            overlays.removeValue(forKey: displayID)?.close()
-            return
-        }
-        let overlay = overlays[displayID] ?? TouchCircleOverlay()
+    private func overlay(for displayID: UInt32) -> TouchCircleOverlay {
+        if let overlay = overlays[displayID] { return overlay }
+        let overlay = TouchCircleOverlay()
         overlays[displayID] = overlay
-        overlay.show(fingers: fingers, hollow: hollow, ringed: ringed, on: screen)
+        return overlay
+    }
+
+    public func prepareCircles(onDisplay displayID: UInt32) {
+        // A pipeline can restart before AppKit delivers the screen change notification.
+        screens = Self.screensByID()
+        guard let screen = screens[displayID] else { return }
+        overlay(for: displayID).prepare(on: screen)
+    }
+
+    public func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, onDisplay displayID: UInt32) {
+        guard let screen = screens[displayID] else { return }
+        overlay(for: displayID).show(fingers: fingers, hollow: hollow, ringed: ringed, on: screen)
     }
 
     public func hideCircles(onDisplay displayID: UInt32) {
@@ -77,15 +87,25 @@ public final class LivePipelineOutputs: PipelineOutputs {
         overlays = [:]
     }
 
-    private func closeOverlaysOfDisplaysGone() {
-        for displayID in overlays.keys where Self.screen(for: displayID) == nil {
-            overlays.removeValue(forKey: displayID)?.close()
+    /// NSScreen objects can be replaced even when the display IDs stay the same.
+    private func screensChanged() {
+        screens = Self.screensByID()
+        for (id, overlay) in overlays {
+            if let screen = screens[id] {
+                overlay.prepare(on: screen)
+            } else {
+                overlays.removeValue(forKey: id)?.close()
+            }
         }
     }
 
-    private static func screen(for displayID: UInt32) -> NSScreen? {
-        NSScreen.screens.first {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    private static func screensByID() -> [UInt32: NSScreen] {
+        var result: [UInt32: NSScreen] = [:]
+        for screen in NSScreen.screens {
+            if let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                result[id.uint32Value] = screen
+            }
         }
+        return result
     }
 }
