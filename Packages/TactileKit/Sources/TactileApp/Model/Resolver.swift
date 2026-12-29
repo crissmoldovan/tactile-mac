@@ -321,6 +321,7 @@ public enum Resolver {
         screen.pairing = Pairing(display: outcome.display, orientation: outcome.orientation, alignment: outcome.alignment,
                                  displayName: name)
         if purpose != .calibrate { screen.diagonalInches = usableDiagonal(outcome.diagonalInches) }
+        if let lead = outcome.circleLead { screen.circleLead = lead }
         if purpose == .full { screen.wasOfferedSetUp = true }
         settings.touchscreens[id] = screen
         return settings

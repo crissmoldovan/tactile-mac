@@ -193,8 +193,12 @@ public struct SetUpSnapshot: Equatable, Codable, Sendable {
     public var touchscreenName: String
     public var purpose: SetUpPurpose
     public var step: SetUpStep
+    /// An unsaved adjustment made on Check, discarded with the flow.
+    public var circleLead: CircleLead?
 
-    public init(touchscreen: TouchscreenID, touchscreenName: String, purpose: SetUpPurpose, step: SetUpStep) {
+    public init(touchscreen: TouchscreenID, touchscreenName: String, purpose: SetUpPurpose, step: SetUpStep,
+                circleLead: CircleLead? = nil) {
+        self.circleLead = circleLead
         self.touchscreen = touchscreen
         self.touchscreenName = touchscreenName
         self.purpose = purpose

@@ -592,6 +592,10 @@ public struct SetUpSession: Equatable, Sendable {
         return events
     }
 
+    mutating func previewCircleLead(_ lead: CircleLead, at time: TimeInterval) -> [Event] {
+        step(at: time) { $0.previewCircleLead(lead) }
+    }
+
     /// A command for the running flow, given as the model gives one: the flow ticked at the
     /// command's moment, the command, and a tick at the same moment, which times a change it made.
     private mutating func step(at time: TimeInterval, _ action: (inout SetUpFlow) -> SetUpFlow.Event) -> [Event] {

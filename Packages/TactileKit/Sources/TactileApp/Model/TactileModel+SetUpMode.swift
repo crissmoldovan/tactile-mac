@@ -67,6 +67,10 @@ extension TactileModel {
                 return true
             }
             stepSetUpMode { $0.back(at: $1) }
+        case .setCircleLead(let id, let lead):
+            guard let flow = setUpMode?.flow, flow.snapshot.touchscreen == id,
+                  flow.snapshot.purpose != .test, flow.checkMapping != nil else { return false }
+            stepSetUpMode { $0.previewCircleLead(lead, at: $1) }
         case .setUpConfirmSize(let inches):
             guard setUpMode != nil else { return false }
             ModelLog.model.info("Set-up: confirm size \(inches.map { "\($0)″" } ?? "as reported", privacy: .public)")

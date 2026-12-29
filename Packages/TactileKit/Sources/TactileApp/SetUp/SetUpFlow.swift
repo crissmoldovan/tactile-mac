@@ -140,10 +140,13 @@ public struct SetUpFlow: Equatable, Sendable {
         /// The diagonal override, in inches: as confirmed in the size step, or for `.calibrate` the
         /// current one, unchanged. `nil` for as reported.
         public var diagonalInches: Double?
+        public var circleLead: CircleLead?
 
         public init(
-            display: DisplayIdentity, orientation: Orientation, alignment: GlassAlignment, diagonalInches: Double?
+            display: DisplayIdentity, orientation: Orientation, alignment: GlassAlignment, diagonalInches: Double?,
+            circleLead: CircleLead? = nil
         ) {
+            self.circleLead = circleLead
             self.display = display
             self.orientation = orientation
             self.alignment = alignment
@@ -354,6 +357,7 @@ public struct SetUpFlow: Equatable, Sendable {
     private var roundMoved: [Double] = []
     /// The size the person confirmed in this flow, once they have.
     private var answer: SizeAnswer?
+    private var circleLead: CircleLead?
     /// How the flow finished, once it has.
     private var ending: Event?
 
@@ -480,7 +484,7 @@ public struct SetUpFlow: Equatable, Sendable {
     // MARK: - What the interface draws
 
     public var snapshot: SetUpSnapshot {
-        SetUpSnapshot(touchscreen: touchscreen, touchscreenName: touchscreenName, purpose: purpose, step: shownStep)
+        SetUpSnapshot(touchscreen: touchscreen, touchscreenName: touchscreenName, purpose: purpose, step: shownStep, circleLead: circleLead)
     }
 
     /// What the last round of the corners measured, accepted or refused; `nil` before the first
@@ -617,11 +621,21 @@ public struct SetUpFlow: Equatable, Sendable {
         return ending ?? .stillRunning
     }
 
+    /// Like the size answer, keep the adjustment in this flow until Done.
+    mutating func previewCircleLead(_ lead: CircleLead) -> Event {
+        if let ending { return ending }
+        guard purpose != .test, case .check = step else { return .stillRunning }
+        circleLead = lead
+        lastInput = now
+        return .stillRunning
+    }
+
     /// From the check step, back to the first corner, the taps forgotten. Nothing for `.test`,
     /// anywhere but the check step, or before the check has been seen (see `checkHasBeenSeen`).
     public mutating func redo() -> Event {
         if let ending { return ending }
         guard purpose != .test, case .check(let mapping) = step, checkHasBeenSeen else { return .stillRunning }
+        circleLead = nil
         step = .corners(mapping.display, taps: [], problem: nil)
         resting = nil
         changePending = true
@@ -639,7 +653,7 @@ public struct SetUpFlow: Equatable, Sendable {
         case .calibrate:
             return finish(Outcome(
                 display: current?.display ?? DisplayIdentity(mapping.display), orientation: mapping.orientation,
-                alignment: mapping.alignment, diagonalInches: currentDiagonal))
+                alignment: mapping.alignment, diagonalInches: currentDiagonal, circleLead: circleLead))
         case .full:
             let diagonal: Double?
             switch answer {
@@ -649,7 +663,7 @@ public struct SetUpFlow: Equatable, Sendable {
             }
             return finish(Outcome(
                 display: DisplayIdentity(mapping.display), orientation: mapping.orientation,
-                alignment: mapping.alignment, diagonalInches: diagonal))
+                alignment: mapping.alignment, diagonalInches: diagonal, circleLead: circleLead))
         }
     }
 

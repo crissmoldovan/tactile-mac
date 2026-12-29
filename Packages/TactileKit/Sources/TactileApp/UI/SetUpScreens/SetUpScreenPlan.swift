@@ -255,6 +255,8 @@ struct SetUpScreen: Equatable, Identifiable, Sendable {
     /// During a flow, Check This Touchscreen… on this screen's card, for the touchscreen it
     /// calibrates; nil in the overview, whose session card offers the check itself.
     var check: SetUpCheckOffer? = nil
+    /// Only the active calibration or setup card can preview a new choice.
+    var circleLead: CircleLead? = nil
 
     var id: UInt32 { displayID }
 
@@ -371,6 +373,8 @@ enum SetUpScreens {
         let inSetUpMode = snapshot.setUpMode != nil
         let others = snapshot.touchscreens.filter { $0.id != setUp.touchscreen && $0.isConnected }
         let check = SetUpCheckOffer(setUp.touchscreen, in: snapshot)
+        let behaviour = snapshot.touchscreens.first { $0.id == setUp.touchscreen }?.behaviour
+        let allowsLead = step.name == .check && setUp.purpose != .test && behaviour?.showsCircles == true
         // In set-up mode every touchscreen is held: none can tap a button by mistake.
         func hasControls(_ display: UInt32) -> Bool {
             inSetUpMode || !others.contains { $0.pairedDisplayID == display }
@@ -382,7 +386,7 @@ enum SetUpScreens {
                 displayID: display.id, touchscreenName: setUp.touchscreenName, progress: progress,
                 role: isOn ? step.role : elsewhere(step.display, in: snapshot), hasControls: hasControls(display.id),
                 takesKeyboard: false, placement: isOn ? step.placement : .belowCentre, inSetUpMode: inSetUpMode,
-                check: check)
+                check: check, circleLead: isOn && allowsLead ? (setUp.circleLead ?? behaviour?.circleLead) : nil)
         }
 
         // The keyboard: on the display being set up; failing that, the first screen with buttons.

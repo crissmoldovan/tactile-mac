@@ -70,6 +70,7 @@ struct PreviewDesk: Equatable, Sendable {
         var display: UInt32?
         /// The diagonal confirmed in the size step: nil for as reported.
         var diagonal: Double?
+        var circleLead: CircleLead?
         /// When the last touch or button came, for the two minutes without one that end it.
         var lastInput: TimeInterval = 0
     }
@@ -219,7 +220,13 @@ struct PreviewDesk: Equatable, Sendable {
         case .setShowsCircles(let id, let on):
             update(id) { $0.behaviour.showsCircles = on }
         case .setCircleLead(let id, let lead):
-            update(id) { $0.behaviour.circleLead = lead }
+            if var run = setUpRun, run.touchscreen == id, run.purpose != .test, case .check = run.step {
+                run.circleLead = lead
+                run.lastInput = now
+                setUpRun = run
+            } else {
+                update(id) { $0.behaviour.circleLead = lead }
+            }
         case .setGestures(let id, let gestures):
             update(id) { $0.behaviour.gestures = gestures }
         case .setRejection(let id, let rules):
@@ -252,6 +259,7 @@ struct PreviewDesk: Equatable, Sendable {
             setUpRun = run
         case .setUpRedo:
             guard var run = setUpRun, case .check(let display) = run.step, run.purpose != .test else { return }
+            run.circleLead = nil
             run.step = .corners(display: display, target: Calibration.targets[0], index: 0, problem: nil)
             run.lastInput = now
             setUpRun = run
@@ -418,6 +426,7 @@ struct PreviewDesk: Equatable, Sendable {
         case .test:
             break
         }
+        if let lead = run.circleLead { update(run.touchscreen) { $0.behaviour.circleLead = lead } }
         flowEnded(run, stored: true)
     }
 
@@ -520,7 +529,7 @@ struct PreviewDesk: Equatable, Sendable {
         let setUp = setUpRun.map { run in
             SetUpSnapshot(
                 touchscreen: run.touchscreen, touchscreenName: panels.first { $0.id == run.touchscreen }?.name ?? "",
-                purpose: run.purpose, step: run.step)
+                purpose: run.purpose, step: run.step, circleLead: run.circleLead)
         }
         return AppSnapshot(
             appVersion: appVersion, isOn: isOn, warnings: warnings, touchscreens: touchscreens, displays: displays,

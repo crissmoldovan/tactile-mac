@@ -483,6 +483,16 @@ final class UIRenderTests: XCTestCase {
     }
 
     /// Calibrate Corners… and Test from a pane, outside set-up mode: as before, with Cancel.
+    func testRenderMotionCheck() throws {
+        let model = PreviewModel(.desk)
+        model.perform(.beginSetUp(UIFixtures.ilitek, .calibrate))
+        for _ in 0..<4 { model.touchSetUp() }
+        guard case .check? = model.snapshot.setUp?.step else { return XCTFail("Expected Check") }
+        try renderSetUp(model.snapshot, name: "check-unadjusted", displays: ["HDMI"], scale: 0.5)
+        model.perform(.setCircleLead(UIFixtures.ilitek, CircleLead(isEnabled: true, choice: .ms100)))
+        try renderSetUp(model.snapshot, name: "check-adjusted", displays: ["HDMI"], scale: 0.5)
+    }
+
     func testRenderTheSetUpScreensOutsideTheMode() throws {
         // A test: the check alone, on HDMI.
         let test = PreviewModel(.desk)

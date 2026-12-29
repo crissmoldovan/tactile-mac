@@ -249,6 +249,12 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
         case .beginSetUp(let id, let purpose):
             beginSetUp(id, purpose)
             return
+        case .setCircleLead(let id, let lead):
+            if let flow = setUp?.flow, flow.snapshot.touchscreen == id, flow.snapshot.purpose != .test,
+               flow.checkMapping != nil {
+                stepSetUp("preview circle movement") { $0.previewCircleLead(lead) }
+                return
+            }
         case .setUpConfirmSize(let inches):
             stepSetUp("confirm size \(inches.map { "\($0)″" } ?? "as reported")") { $0.confirmSize(inches: inches) }
             return
@@ -974,7 +980,15 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
         for contact in frame.contacts where points[contact.id] == nil {
             points[contact.id] = mapping.displayPoint(forGlass: contact.position)
         }
-        outputs.showCircles(points, hollow: [], ringed: [], onDisplay: displayID)
+        var motion: CircleMotion?
+        if let check = setUpFlow?.snapshot, check.purpose != .test {
+            let settings = inputs.settings.touchscreens[check.touchscreen]
+            let lead = check.circleLead ?? settings?.circleLead
+            if settings?.showsCircles != false, let lead, lead.isEnabled {
+                motion = CircleMotion(time: frame.time, milliseconds: lead.milliseconds)
+            }
+        }
+        outputs.showCircles(points, hollow: [], ringed: [], onDisplay: displayID, motion: motion)
         setUpCirclesOn = displayID
     }
 
