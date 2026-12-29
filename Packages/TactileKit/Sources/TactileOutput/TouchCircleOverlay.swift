@@ -72,6 +72,8 @@ public final class TouchCircleOverlay {
 
     private var window: NSWindow?
     private var ordered = false
+    private var prediction = CirclePrediction()
+    private var previousLead = 0
     /// The circles on `window`, by contact ID.
     private var circles: [Int: Circle] = [:]
     /// Makes each circle's layer. Tests pass one that records what is written to it.
@@ -102,31 +104,43 @@ public final class TouchCircleOverlay {
     ///     finger now will right-click (the engine's `longPressReady`). The ring fades in over about
     ///     0.1 s. A finger that is also hollow gets no ring.
     ///   - screen: the touchscreen's display.
-    public func show(fingers: [Int: CGPoint], hollow: Set<Int> = [], ringed: Set<Int> = [], on screen: NSScreen) {
+    ///   - motion: optional visual compensation based on the input report's time.
+    public func show(fingers: [Int: CGPoint], hollow: Set<Int> = [], ringed: Set<Int> = [],
+                     on screen: NSScreen, motion: CircleMotion? = nil) {
         let overlay = window(on: screen)
         if !ordered, !fingers.isEmpty {
             overlay.orderFrontRegardless()
             ordered = true
         }
         guard let root = overlay.contentView?.layer else { return }
-        draw(fingers: fingers, hollow: hollow, ringed: ringed, in: root)
+        draw(fingers: fingers, hollow: hollow, ringed: ringed, in: root, motion: motion)
     }
 
     /// `show`'s drawing, on `root`: the window's content layer, or in tests a layer never on screen.
-    func draw(fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, in root: CALayer) {
+    func draw(fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, in root: CALayer,
+              motion: CircleMotion? = nil) {
+        let lead = motion?.milliseconds ?? 0
         let size = root.bounds.size
         var frame: [Int: TouchCircle] = [:]
         for (id, location) in fingers {
-            frame[id] = TouchCircle(position: CGPoint(x: location.x * size.width, y: (1 - location.y) * size.height),
-                                    style: TouchCircleStyle(hollow: hollow.contains(id), ringed: ringed.contains(id)))
+            let style = TouchCircleStyle(hollow: hollow.contains(id), ringed: ringed.contains(id))
+            var point = CGPoint(x: location.x * size.width, y: (1 - location.y) * size.height)
+            if let motion, lead > 0, style == .solid {
+                if previousLead != lead { _ = prediction.remove(id) }
+                point = prediction.position(point, for: id, at: motion.time, leadMS: lead, size: size)
+            } else if previousLead > 0 {
+                _ = prediction.remove(id)
+            }
+            frame[id] = TouchCircle(position: point, style: style)
         }
+        previousLead = lead
         let changes = TouchCircleChanges(from: circles.mapValues(\.drawn), to: frame)
         // Nothing changed: no transaction, nothing written to a layer, so the window isn't redrawn.
         guard !changes.isEmpty else { return }
 
         // Each lifted circle fades in a transaction of its own.
         for id in changes.lifted {
-            if let lifted = circles.removeValue(forKey: id) { fadeOut(lifted.layer) }
+            if let lifted = circles.removeValue(forKey: id) { fadeOut(lifted.layer, id: id) }
         }
         guard !(changes.added.isEmpty && changes.moved.isEmpty && changes.restyled.isEmpty) else { return }
         CATransaction.begin()
@@ -152,7 +166,7 @@ public final class TouchCircleOverlay {
 
     /// Fades out every circle.
     public func clear() {
-        circles.values.forEach { fadeOut($0.layer) }
+        for (id, circle) in circles { fadeOut(circle.layer, id: id) }
         circles.removeAll()
     }
 
@@ -162,6 +176,8 @@ public final class TouchCircleOverlay {
         window?.orderOut(nil)
         window = nil
         ordered = false
+        prediction = CirclePrediction()
+        previousLead = 0
         circles.removeAll()
     }
 
@@ -194,7 +210,14 @@ public final class TouchCircleOverlay {
         return layer
     }
 
-    private func fadeOut(_ layer: CAShapeLayer) {
+    private func fadeOut(_ layer: CAShapeLayer, id: Int) {
+        // Fade at the last measured point even if a fast drag ended abruptly.
+        if let point = prediction.remove(id), layer.position != point {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.position = point
+            CATransaction.commit()
+        }
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.2)
         CATransaction.setCompletionBlock { layer.removeFromSuperlayer() }

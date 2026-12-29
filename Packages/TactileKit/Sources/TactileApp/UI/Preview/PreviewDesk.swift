@@ -28,6 +28,7 @@ struct PreviewDesk: Equatable, Sendable {
         var oneFinger: OneFingerMode? = nil
         var pointerReturn = PointerReturn.backWhereItWas
         var showsCircles = true
+        var circleLead = CircleLead()
         var gestures = GestureOptions.all
         var rejection = RejectionRules()
     }
@@ -217,6 +218,8 @@ struct PreviewDesk: Equatable, Sendable {
             update(id) { $0.behaviour.pointerReturn = choice }
         case .setShowsCircles(let id, let on):
             update(id) { $0.behaviour.showsCircles = on }
+        case .setCircleLead(let id, let lead):
+            update(id) { $0.behaviour.circleLead = lead }
         case .setGestures(let id, let gestures):
             update(id) { $0.behaviour.gestures = gestures }
         case .setRejection(let id, let rules):
@@ -504,7 +507,8 @@ struct PreviewDesk: Equatable, Sendable {
                 behaviour: BehaviourSnapshot(
                     oneFinger: behaviour.oneFinger ?? defaultOneFinger(panel), oneFingerChoice: behaviour.oneFinger,
                     pointerReturn: behaviour.pointerReturn,
-                    showsCircles: behaviour.showsCircles, gestures: behaviour.gestures, rejection: behaviour.rejection,
+                    showsCircles: behaviour.showsCircles, circleLead: behaviour.circleLead,
+                    gestures: behaviour.gestures, rejection: behaviour.rejection,
                     reportsPalms: panel.isConnected && panel.reportsPalms,
                     multiFingerAvailable: !(panel.isConnected && panel.notes.contains(.oneFingerOnly))),
                 isCalibrated: panel.pairedUUID != nil && panel.isCalibrated, canBeSetUp: canBeSetUp(panel))

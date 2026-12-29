@@ -6,9 +6,10 @@ import XCTest
 /// Captures all outgoing events. No windows, device input or pointer changes.
 @MainActor
 final class CircleOrderTests: XCTestCase {
-    private func replay(circles: Bool, checkOrder: Bool = false) -> RecordingOutputs {
+    private func replay(circles: Bool, checkOrder: Bool = false, lead: CircleLead = CircleLead()) -> RecordingOutputs {
         let outputs = RecordingOutputs()
-        let driving = DeskFixture.driving(on: DeskFixture.hdmi, diagonal: 23.8, showsCircles: circles)
+        var driving = DeskFixture.driving(on: DeskFixture.hdmi, diagonal: 23.8, showsCircles: circles)
+        driving.circleLead = lead
         let pipeline = TouchPipeline(id: DeskFixture.ilitekID, driving: driving,
                                      outputs: outputs, cancelOther: { _, _ in XCTFail() })
         var expected: CGPoint?
@@ -37,6 +38,18 @@ final class CircleOrderTests: XCTestCase {
         let log = outputs.record.log
         XCTAssertLessThan(try XCTUnwrap(log.first("circles show")), try XCTUnwrap(log.first("event move")))
         XCTAssertEqual(outputs.record.circles.count, 13)
+    }
+
+    func testSliderChangesOnlyDrawingAndUsesReportTime() {
+        let baseline = replay(circles: true)
+        for amount in CircleLead.Amount.allCases {
+            let outputs = replay(circles: true, lead: CircleLead(isEnabled: true, choice: amount))
+            XCTAssertEqual(outputs.events, baseline.events)
+            XCTAssertEqual(outputs.record.warps, baseline.record.warps)
+            XCTAssertEqual(outputs.record.circles, baseline.record.circles)
+            XCTAssertEqual(outputs.circleMotions.map(\.milliseconds), Array(repeating: amount.rawValue, count: 12))
+            XCTAssertEqual(outputs.circleMotions.map(\.time), (0..<12).map { 1 + Double($0) * 0.010 })
+        }
     }
 
     func testDrawingPreservesAllDragEventsAndTheirLocations() {

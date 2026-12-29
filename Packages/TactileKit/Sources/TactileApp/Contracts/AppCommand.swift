@@ -18,6 +18,7 @@ public enum AppCommand: Equatable, Sendable {
     case setOneFinger(TouchscreenID, OneFingerMode?)  // nil: back to the default
     case setPointerReturn(TouchscreenID, PointerReturn)
     case setShowsCircles(TouchscreenID, Bool)
+    case setCircleLead(TouchscreenID, CircleLead)
     case setGestures(TouchscreenID, GestureOptions)
     case setRejection(TouchscreenID, RejectionRules)
     case copyBehaviour(from: TouchscreenID, to: TouchscreenID)

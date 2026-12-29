@@ -269,7 +269,11 @@ final class RecordingOutputs: PipelineOutputs {
         record.preparedDisplays.append(displayID)
     }
 
-    func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, onDisplay displayID: UInt32) {
+    private(set) var circleMotions: [CircleMotion] = []
+
+    func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>,
+                     onDisplay displayID: UInt32, motion: CircleMotion?) {
+        if let motion { circleMotions.append(motion) }
         record.circles.append(.show(display: displayID, fingers: fingers, hollow: hollow, ringed: ringed))
         record.log.add("circles show")
     }

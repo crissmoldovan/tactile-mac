@@ -29,12 +29,17 @@ public protocol PipelineOutputs: AnyObject {
     /// Shows a circle at each finger on display `displayID`, at display points 0…1, and fades out
     /// the circles of fingers no longer listed. The contact IDs in `hollow` are drawn hollow; those
     /// in `ringed` carry a ring outside the circle: lifting that finger now will right-click.
-    func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, onDisplay displayID: UInt32)
+    func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>,
+                     onDisplay displayID: UInt32, motion: CircleMotion?)
     /// Fades out every circle on display `displayID`.
     func hideCircles(onDisplay displayID: UInt32)
 }
 
 public extension PipelineOutputs {
+    func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, onDisplay displayID: UInt32) {
+        showCircles(fingers, hollow: hollow, ringed: ringed, onDisplay: displayID, motion: nil)
+    }
+
     /// Outputs without a window have nothing to prepare.
     func prepareCircles(onDisplay displayID: UInt32) {}
 }

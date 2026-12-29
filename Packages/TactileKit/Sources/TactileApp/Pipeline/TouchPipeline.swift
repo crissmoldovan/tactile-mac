@@ -23,10 +23,10 @@ import os
 ///    pointer. `.ignore`: every finger is drawn hollow, and the frame goes no further.
 ///    `.processAfterCancelling(other)`: the touchscreen that had the pointer is cancelled first,
 ///    through `cancelOther`.
-/// 4. The gesture engine turns the frame into actions, and they are carried out.
-/// 5. Circles: the fingers that count solid, the ones the filter refused hollow, and the one finger
-///    whose lift will right-click (the engine's `longPressReady`) ringed, until the engine's next
-///    action, whatever it is. `longPressReady` can come from a tick: the circles are drawn again then.
+/// 4. Draw active contacts before the gesture engine can block on a window lookup. Refused
+///    contacts are hollow. Only solid circles can use visual compensation.
+/// 5. The gesture engine acts on the measured positions. Finish lifts and changes to a right-click
+///    ring after its actions. A tick can also change the ring and trigger a redraw.
 ///
 /// Locations go to the desktop through the mapping; scroll distances are fractions of the display
 /// and become points of the picture's frame. `sessionBegan` hands the pointer keeper the picture's
@@ -591,8 +591,10 @@ public final class TouchPipeline {
         if let shown = circlesShownOn, shown != displayID { outputs.hideCircles(onDisplay: shown) }
         let points = Dictionary(fingers.map { ($0.id, $0.location) }, uniquingKeysWith: { first, _ in first })
         let solid = Set(points.keys).subtracting(hollow)
+        let lead = driving.circleLead.milliseconds
+        let motion = lead > 0 ? CircleMotion(time: lastFrameTime, milliseconds: lead) : nil
         outputs.showCircles(points, hollow: hollow.intersection(points.keys), ringed: isRinged ? solid : [],
-                            onDisplay: displayID)
+                            onDisplay: displayID, motion: motion)
         circlesShownOn = displayID
     }
 

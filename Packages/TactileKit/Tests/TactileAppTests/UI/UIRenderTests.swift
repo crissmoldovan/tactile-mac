@@ -194,6 +194,21 @@ final class UIRenderTests: XCTestCase {
     }
 
     /// A touchscreen's whole pane, tall enough that nothing scrolls away: the 0.3.0 controls.
+    func testRenderCircleLead() throws {
+        let model = PreviewModel(.desk)
+        let id = UIFixtures.ilitek
+        let size = CGSize(width: SettingsView<PreviewModel>.minimumSize.width, height: 1500)
+        for enabled in [false, true] {
+            let lead = CircleLead(isEnabled: enabled, choice: .ms110)
+            model.perform(.setCircleLead(id, lead))
+            XCTAssertEqual(model.snapshot.touchscreens.first { $0.id == id }?.behaviour.circleLead, lead)
+            try render(
+                SettingsRenderFrame(snapshot: model.snapshot, item: .touchscreen(id))
+                    .frame(width: size.width, height: size.height),
+                size: size, dark: false, name: enabled ? "circle-lead-on" : "circle-lead-off")
+        }
+    }
+
     func testRenderTheWholePane() throws {
         let cases: [(PreviewModel.Variant, TouchscreenID, String)] = [
             (.desk, UIFixtures.ilitek, "ilitek-tp"),

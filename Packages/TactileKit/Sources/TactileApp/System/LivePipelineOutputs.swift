@@ -72,9 +72,10 @@ public final class LivePipelineOutputs: PipelineOutputs {
         overlay(for: displayID).prepare(on: screen)
     }
 
-    public func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>, onDisplay displayID: UInt32) {
+    public func showCircles(_ fingers: [Int: CGPoint], hollow: Set<Int>, ringed: Set<Int>,
+                            onDisplay displayID: UInt32, motion: CircleMotion?) {
         guard let screen = screens[displayID] else { return }
-        overlay(for: displayID).show(fingers: fingers, hollow: hollow, ringed: ringed, on: screen)
+        overlay(for: displayID).show(fingers: fingers, hollow: hollow, ringed: ringed, on: screen, motion: motion)
     }
 
     public func hideCircles(onDisplay displayID: UInt32) {

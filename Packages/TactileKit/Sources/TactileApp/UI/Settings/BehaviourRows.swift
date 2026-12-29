@@ -40,6 +40,10 @@ struct BehaviourSection: View {
                 get: { behaviour.showsCircles },
                 set: { perform(.setShowsCircles(id, $0)) }))
                 .toggleStyle(.switch)
+            CircleLeadControls(lead: Binding(
+                get: { behaviour.circleLead },
+                set: { perform(.setCircleLead(id, $0)) }
+            ), showsCircles: behaviour.showsCircles)
         } header: {
             Text(Wording.behaviour)
         }

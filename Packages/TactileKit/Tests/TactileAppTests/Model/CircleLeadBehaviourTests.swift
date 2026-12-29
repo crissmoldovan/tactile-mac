@@ -1,9 +1,38 @@
 import Foundation
-import TactileApp
+@testable import TactileApp
 import TactileScreens
 import XCTest
 
 final class CircleLeadBehaviourTests: XCTestCase {
+    func testSixSliderPositionsAndRememberedAmount() throws {
+        let stops = [30, 60, 90, 100, 110, 120]
+        XCTAssertEqual(CircleLead.Amount.allCases.map(\.rawValue), stops)
+        XCTAssertEqual(CircleLead().milliseconds, 0)
+        XCTAssertEqual(CircleLead(isEnabled: true).milliseconds, 60)
+        let id = DeskFixture.ilitekID
+        var inputs = DeskFixture.inputs
+        for (index, ms) in stops.enumerated() {
+            let choice = try XCTUnwrap(CircleLeadSlider.amount(at: Double(index)))
+            XCTAssertEqual(choice.rawValue, ms)
+            XCTAssertEqual(CircleLeadSlider.index(of: choice), Double(index))
+            var lead = CircleLead(isEnabled: true, choice: choice)
+            inputs.settings = Resolver.apply(.setCircleLead(id, lead), to: inputs)
+            let active = Resolver.resolve(inputs)
+            XCTAssertEqual(active.touchscreens.first { $0.id == id }?.driving?.circleLead.milliseconds, ms)
+            inputs.settings = Resolver.apply(.setShowsCircles(id, false), to: inputs)
+            XCTAssertEqual(inputs.settings.touchscreens[id]?.circleLead, lead)
+            lead.isEnabled = false
+            inputs.settings = Resolver.apply(.setCircleLead(id, lead), to: inputs)
+            XCTAssertEqual(inputs.settings.touchscreens[id]?.circleLead.milliseconds, 0)
+            XCTAssertEqual(inputs.settings.touchscreens[id]?.circleLead.choice, choice)
+            inputs.settings = Resolver.apply(.setShowsCircles(id, true), to: inputs)
+            XCTAssertEqual(inputs.settings.touchscreens[DeskFixture.stripID]?.circleLead, CircleLead())
+        }
+        XCTAssertNil(CircleLeadSlider.amount(at: .nan))
+        XCTAssertNil(CircleLeadSlider.amount(at: -1))
+        XCTAssertNil(CircleLeadSlider.amount(at: 6))
+    }
+
     func testSavedChoiceAffectsOnlyTheSelectedScreenAndItsDrawing() throws {
         var inputs = DeskFixture.inputs
         let first = DeskFixture.ilitekID

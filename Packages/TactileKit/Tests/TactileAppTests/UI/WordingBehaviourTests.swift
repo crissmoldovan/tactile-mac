@@ -98,6 +98,10 @@ final class WordingBehaviourTests: XCTestCase {
     func testTheGroupsAndSwitches() {
         XCTAssertEqual(Wording.behaviour, "Behaviour")
         XCTAssertEqual(Wording.touchCircles, "Touch circles")
+        XCTAssertEqual(Wording.circleLead, "Circle keeps up with the finger")
+        XCTAssertEqual(Wording.circleLeadAmount, "How far ahead")
+        XCTAssertEqual(Wording.circleLeadValue(.ms110), "110 ms")
+        XCTAssertTrue(Wording.circleLeadExplanation.contains("Taps and drags still use your touch position."))
         XCTAssertEqual(Wording.gestures, "Gestures")
         XCTAssertEqual(GestureRow.Kind.allCases.map(Wording.gesture), [
             "Two-finger scroll", "Pinch to zoom", "Two-finger tap for right-click", "Three- and four-finger swipes",

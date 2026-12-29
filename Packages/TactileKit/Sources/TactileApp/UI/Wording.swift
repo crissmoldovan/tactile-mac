@@ -421,6 +421,11 @@ public enum Wording {
     }
 
     public static let touchCircles = "Touch circles"
+    public static let circleLead = "Circle keeps up with the finger"
+    public static let circleLeadExplanation =
+        "Draw the circle slightly ahead as you move. Taps and drags still use your touch position."
+    public static let circleLeadAmount = "How far ahead"
+    public static func circleLeadValue(_ amount: CircleLead.Amount) -> String { "\(amount.rawValue) ms" }
 
     // MARK: - Gestures
 
