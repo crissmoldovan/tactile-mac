@@ -13,28 +13,28 @@ final class CircleLeadSettingsTests: XCTestCase {
     }
 
     func testOlderSettingsStayOffAndKeepTheirFileFormat() throws {
-        for json in ["{}", #"{"circleLeadEnabled":null,"circleLeadAmount":null}"#] {
+        for json in ["{}", #"{"circleLeadEnabled":null,"circleLeadMS":null}"#] {
             let screen = try read(json)
             XCTAssertEqual(screen, TouchscreenSettings())
             let saved = try fields(screen)
             XCTAssertNil(saved["circleLeadEnabled"])
-            XCTAssertNil(saved["circleLeadAmount"])
+            XCTAssertNil(saved["circleLeadMS"])
         }
     }
 
     func testChoiceSurvivesSavingWhenCirclesOrLeadAreOff() throws {
         let enabled = try read(#"{"circleLeadEnabled":true}"#)
         XCTAssertEqual(try fields(enabled)["circleLeadEnabled"] as? Bool, true)
-        for choice in ["more", "full"] {
-            let disabled = try read(#"{"showsCircles":false,"circleLeadAmount":"\#(choice)"}"#)
-            XCTAssertEqual(try fields(disabled)["circleLeadAmount"] as? String, choice)
+        for choice in [30, 60, 90, 100, 110, 120] {
+            let disabled = try read(#"{"showsCircles":false,"circleLeadMS":\#(choice)}"#)
+            XCTAssertEqual(try fields(disabled)["circleLeadMS"] as? Int, choice)
             let saved = try JSONEncoder().encode(disabled)
             XCTAssertEqual(try JSONDecoder().decode(TouchscreenSettings.self, from: saved), disabled)
         }
     }
 
     func testCopyAndResetOnlyChangeTheDestination() throws {
-        let source = try read(#"{"circleLeadEnabled":true,"circleLeadAmount":"full"}"#)
+        let source = try read(#"{"circleLeadEnabled":true,"circleLeadMS":110}"#)
         var destination = TouchscreenSettings()
         XCTAssertNotEqual(source, destination)
         destination.copyBehaviour(from: source)
@@ -45,7 +45,8 @@ final class CircleLeadSettingsTests: XCTestCase {
     }
 
     func testUnknownChoicesAndWrongTypesAreRejected() {
-        XCTAssertThrowsError(try read(#"{"circleLeadAmount":"unknown"}"#))
+        XCTAssertThrowsError(try read(#"{"circleLeadMS":"unknown"}"#))
+        XCTAssertThrowsError(try read(#"{"circleLeadMS":75}"#))
         XCTAssertThrowsError(try read(#"{"circleLeadEnabled":42}"#))
     }
 }

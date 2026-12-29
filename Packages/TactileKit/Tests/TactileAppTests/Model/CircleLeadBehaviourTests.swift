@@ -13,7 +13,7 @@ final class CircleLeadBehaviourTests: XCTestCase {
         let data = try JSONEncoder().encode(settings)
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         json["circleLeadEnabled"] = true
-        json["circleLeadAmount"] = "more"
+        json["circleLeadMS"] = 90
         inputs.settings.touchscreens[first] = try JSONDecoder().decode(
             TouchscreenSettings.self, from: JSONSerialization.data(withJSONObject: json))
 
