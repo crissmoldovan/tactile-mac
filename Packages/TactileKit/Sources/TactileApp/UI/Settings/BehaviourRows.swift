@@ -6,11 +6,18 @@ import SwiftUI
 import TactileGestures
 import TactileScreens
 
+extension TouchscreenSnapshot {
+    func displayedCircleLead(during setUp: SetUpSnapshot?) -> CircleLead {
+        behaviour.circleLead
+    }
+}
+
 /// Behaviour: what one finger does, where the pointer goes after a touch, and the touch circles.
 /// One finger offers the default first, named with the mode it gives on this touchscreen
 /// (`OneFingerPicker`).
 struct BehaviourSection: View {
     var touchscreen: TouchscreenSnapshot
+    var setUp: SetUpSnapshot?
     var perform: PerformCommand
 
     var body: some View {
@@ -41,7 +48,7 @@ struct BehaviourSection: View {
                 set: { perform(.setShowsCircles(id, $0)) }))
                 .toggleStyle(.switch)
             CircleLeadControls(lead: Binding(
-                get: { behaviour.circleLead },
+                get: { touchscreen.displayedCircleLead(during: setUp) },
                 set: { perform(.setCircleLead(id, $0)) }
             ), showsCircles: behaviour.showsCircles)
         } header: {

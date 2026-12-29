@@ -51,7 +51,7 @@ struct TouchscreenPane: View {
                         Footnote(Wording.diagonalFootnote)
                     }
                 }
-                BehaviourSection(touchscreen: touchscreen, perform: perform)
+                BehaviourSection(touchscreen: touchscreen, setUp: snapshot.setUp, perform: perform)
                 GesturesSection(touchscreen: touchscreen, warnings: snapshot.warnings, perform: perform)
                 GestureTesterSection(touchscreen: touchscreen, snapshot: snapshot, perform: perform)
                 AccidentalTouchesSection(touchscreen: touchscreen, perform: perform)

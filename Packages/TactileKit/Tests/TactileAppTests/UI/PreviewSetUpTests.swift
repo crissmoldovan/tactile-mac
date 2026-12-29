@@ -36,6 +36,28 @@ final class PreviewSetUpTests: XCTestCase {
 
     // MARK: - The desk in 0.3.0
 
+    func testSettingsFollowsOnlyItsOwnCheckDraftUntilCancelOrDone() throws {
+        let model = model()
+        let saved = CircleLead(isEnabled: true, choice: .ms60)
+        let draft = CircleLead(isEnabled: true, choice: .ms105)
+        model.perform(.setCircleLead(ilitek, saved))
+        func displayed(_ id: TouchscreenID) throws -> CircleLead {
+            try touchscreen(id, model).displayedCircleLead(during: model.snapshot.setUp)
+        }
+        for finish in [AppCommand.cancelSetUp, .setUpDone] {
+            model.perform(.beginSetUp(ilitek, .calibrate))
+            for _ in 0..<4 { model.touchSetUp() }
+            XCTAssertEqual(try displayed(ilitek), saved)
+            model.perform(.setCircleLead(ilitek, draft))
+            XCTAssertEqual(try displayed(ilitek), draft)
+            XCTAssertEqual(try displayed(strip), CircleLead())
+            XCTAssertEqual(try touchscreen(ilitek, model).behaviour.circleLead, saved)
+            model.perform(finish)
+            XCTAssertNil(model.snapshot.setUp)
+            XCTAssertEqual(try displayed(ilitek), finish == .cancelSetUp ? saved : draft)
+        }
+    }
+
     func testCircleLeadOnCheckOnlyChangesItsOwnScreenOnDone() throws {
         let model = model()
         let display = try displayID("HDMI", model)
