@@ -267,8 +267,13 @@ public final class TouchPipeline {
             break
         }
         if observer != nil { observeFrame(fingers, refusedBy: filter, rest: nil, surface: surface, at: frame.time) }
+        // An automatic drag can synchronously ask the window under the finger
+        // what to do. Give the overlay the new position before that lookup.
+        // Wait for the engine on lift or while a right-click ring can be withdrawn.
+        let drawFirst = !isRinged && !live.isEmpty
+        if drawFirst { drawCircles(fingers, hollow: filter.refused) }
         carryOut(process(TouchFrame(time: frame.time, fingers: live, surfaceSize: surface)), at: frame.time)
-        drawCircles(fingers, hollow: filter.refused)
+        if !drawFirst || isRinged { drawCircles(fingers, hollow: filter.refused) }
     }
 
     /// Gives the engine `frame`, recording it first when frames are recorded.
