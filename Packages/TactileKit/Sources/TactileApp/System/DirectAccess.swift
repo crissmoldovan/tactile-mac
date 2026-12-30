@@ -42,6 +42,24 @@ final class DirectAccess {
     @ObservationIgnored private var overlayNumber: Int?
     @ObservationIgnored private var obstruction: WindowObstruction?
     @ObservationIgnored private var coverageHint: String?
+    @ObservationIgnored private var grantActivity: NSObjectProtocol?
+    @ObservationIgnored private let beginActivity: (ProcessInfo.ActivityOptions) -> NSObjectProtocol
+    @ObservationIgnored private let endActivity: (NSObjectProtocol) -> Void
+
+    init(beginActivity: @escaping (ProcessInfo.ActivityOptions) -> NSObjectProtocol = {
+        ProcessInfo.processInfo.beginActivity(options: $0, reason: "Maintaining a direct touch session")
+    }, endActivity: @escaping (NSObjectProtocol) -> Void = { ProcessInfo.processInfo.endActivity($0) }) {
+        self.beginActivity = beginActivity
+        self.endActivity = endActivity
+    }
+
+    func beginGrant(for id: TouchscreenID) {
+        guard selected == nil else { return }
+        // The touch ticker stops between groups. The listener and channel still
+        // need timely callbacks even when Settings is closed and the glass is idle.
+        grantActivity = beginActivity(.userInitiatedAllowingIdleSystemSleep)
+        selected = id
+    }
 
     func choose(_ id: TouchscreenID) {
         directLog.notice("Choose app action received")
@@ -79,7 +97,7 @@ final class DirectAccess {
                 }
                 self.accept(channel, id: id, pipeline: pipeline)
             }
-            selected = id
+            beginGrant(for: id)
             app = identity.identifier + " (" + identity.team + ")"
             directLog.notice("Grant issued, one minute to register")
             message = "Waiting for the app. Move Settings clear of the controls, then connect in the app within one minute."
@@ -194,6 +212,10 @@ final class DirectAccess {
     func stop(_ reason: DirectEnd = .stopped) {
         guard let id = selected else { return }
         selected = nil
+        if let grantActivity {
+            self.grantActivity = nil
+            endActivity(grantActivity)
+        }
         if let began = requestBegan {
             let milliseconds = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
             directLog.notice("Registration ended: \(reason.rawValue, privacy: .public) after \(milliseconds, privacy: .public) ms")

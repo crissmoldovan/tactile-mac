@@ -9,6 +9,29 @@ import TactileScreens
 final class DirectEligibilityTests: XCTestCase {
     private typealias D = DeskFixture
 
+    func testGrantKeepsIdleServiceResponsiveUntilStopWithoutPreventingSleep() {
+        var started: [ProcessInfo.ActivityOptions] = []
+        var ended: [Int] = []
+        let access = DirectAccess(beginActivity: { options in
+            started.append(options)
+            return NSNumber(value: started.count)
+        }, endActivity: { token in
+            ended.append((token as? NSNumber)?.intValue ?? -1)
+        })
+        XCTAssertTrue(started.isEmpty)
+        let reasons: [DirectEnd] = [.stopped, .timeout, .transport, .focus, .device, .covered]
+        for (index, reason) in reasons.enumerated() {
+            access.beginGrant(for: D.ilitekID)
+            XCTAssertEqual(started.count, index + 1)
+            XCTAssertEqual(started.last, .userInitiatedAllowingIdleSystemSleep)
+            XCTAssertEqual(ended.count, index)
+            access.stop(reason)
+            access.stop(reason)
+            XCTAssertEqual(ended, Array(1...(index + 1)))
+            XCTAssertNil(access.selected)
+        }
+    }
+
     func testConnectTapSettlesBeforeFirstIndependentGroup() throws {
         let h = try ModelHarness(settings: D.settings)
         defer { h.cleanUp() }

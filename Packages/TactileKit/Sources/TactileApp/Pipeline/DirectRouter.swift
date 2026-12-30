@@ -68,8 +68,7 @@ final class DirectRouter {
                  clear: Bool, first: Bool, idle: Bool, rejected: Bool) -> Bool {
         guard let session = registration, session.id == id else { return false }
         if !ownsGroup {
-            // A group that began in another window, or before registration,
-            // can only take the ordinary path, even if it brings the app forward.
+            // Never take over a desktop gesture that is already in progress.
             guard first, !clear, !fingers.isEmpty, idle, !rejected else { return false }
         }
         let points = fingers.map(\.location)
@@ -80,6 +79,11 @@ final class DirectRouter {
             return consumed
         }
         if let problem = session.check(points.isEmpty ? last : points) {
+            // A touch outside the active surface can replace a control under
+            // the finger (Stop becomes Connect). Claim it before revoking so
+            // the whole group drains without a click. A first touch after
+            // focus has already moved still belongs to the desktop.
+            if problem == .geometry { ownsGroup = true }
             let consumed = ownsGroup
             revoke(problem)
             if clear { draining.remove(id) }

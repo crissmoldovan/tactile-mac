@@ -96,7 +96,8 @@ final class DirectRoutingTests: XCTestCase {
         var accepts = true
     }
 
-    private func setupRoute(rejection: RejectionRules = .none, mapping: TouchMapping? = nil)
+    private func setupRoute(rejection: RejectionRules = .none, mapping: TouchMapping? = nil,
+                            check: @escaping ([CGPoint]) -> DirectEnd? = { _ in nil })
         -> (TouchPipeline, DirectRouter, RecordingOutputs, Capture) {
         let outputs = RecordingOutputs()
         let route = DirectRouter()
@@ -107,7 +108,7 @@ final class DirectRoutingTests: XCTestCase {
                                      outputs: outputs, cancelOther: { _, _ in XCTFail() })
         pipeline.direct = route
         route.register(pipeline.id, source: DirectSource(touchscreen: UUID(), display: driving.displayID),
-                       check: { _ in capture.blocked },
+                       check: { capture.blocked ?? check($0) },
                        send: { capture.frames.append($0); return capture.accepts },
                        end: { capture.failures.append($0) })
         return (pipeline, route, outputs, capture)
@@ -246,6 +247,40 @@ final class DirectRoutingTests: XCTestCase {
             p.handle(glassFrame(5.05))
             XCTAssertEqual(c.failures, [reason])
             XCTAssertTrue(out.events.isEmpty)
+        }
+    }
+
+    func testOutsideTouchEndsDirectSessionWithoutClickingTheReplacedButton() {
+        let screen = CGRect(x: -1000, y: -50, width: 1000, height: 800)
+        let surface = DirectSurface(window: 7, display: DeskFixture.hdmi.displayID,
+                                    screen: screen, bounds: screen,
+                                    region: screen.insetBy(dx: 100, dy: 80), scale: 1)
+        let window: [String: Any] = [kCGWindowNumber as String: 7, kCGWindowOwnerPID as String: 42,
+                                     kCGWindowBounds as String: screen.dictionaryRepresentation,
+                                     kCGWindowLayer as String: 0]
+        for addFinger in [false, true] {
+            let (p, route, out, capture) = setupRoute { points in
+                WindowEligibility.evaluate(surface, pid: 42, points: points, windows: [window])
+            }
+            // Stop is outside the registered tracks. Its title can become Connect before lift.
+            p.handle(glassFrame(1, (1,0.5,0.05)))
+            XCTAssertNil(route.target)
+            XCTAssertEqual(capture.failures, [.geometry])
+            XCTAssertTrue(route.suppressesLogging(p.id))
+            if addFinger {
+                p.handle(glassFrame(1.01, (1,0.5,0.05), (2,0.3,0.5)))
+                p.handle(glassFrame(1.02, (2,0.6,0.5)))
+            }
+            p.handle(glassFrame(1.05))
+            XCTAssertFalse(route.suppressesLogging(p.id))
+            XCTAssertTrue(capture.frames.isEmpty)
+            XCTAssertTrue(out.events.isEmpty)
+            XCTAssertTrue(out.record.warps.isEmpty)
+            XCTAssertNil(out.arbiter.owner)
+            p.handle(glassFrame(2, (1,0.5,0.5)))
+            p.handle(glassFrame(2.05))
+            XCTAssertEqual(out.count(.down), 1)
+            XCTAssertEqual(out.count(.up), 1)
         }
     }
 

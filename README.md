@@ -112,7 +112,9 @@ Direct touches are off by default. You can allow one compatible app to receive i
 3. Move Settings clear of the controls. Bring the receiving app to the front and connect within one minute. Wait for the app to confirm that it's ready.
 4. Touch the controls. Each finger can operate a separate control. Tactile suppresses mouse events, scrolling and gestures for those touches.
 
-Switching away or covering the controls ends the session. You can also choose **Stop direct touches** in Tactile. Lift all fingers before using the touchscreen normally again. To reconnect, grant access again.
+Touching outside the controls while the app is active ends the session. That touch won't click whatever is underneath. Lift all fingers, then tap again to use the touchscreen normally.
+
+Switching away or covering the controls also ends the session. You can choose **Stop direct touches** in Tactile at any time. To reconnect, grant access again.
 
 Developers can link the `TactileDirect` Swift package product and use [Direct Sliders](Tools/direct-sliders) as a four-slider example. Tactile handles the hardware and calibration. The receiving app needs no Input Monitoring permission. See the [integration guide](docs/direct-touches.md) for signing, window and sandbox requirements.
 
