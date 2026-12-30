@@ -67,6 +67,34 @@ final class DirectEligibilityTests: XCTestCase {
         h.model.direct.revoke(.stopped)
     }
 
+    func testCalibrationAfterInterruptionAcceptsTheFirstFreshTouch() throws {
+        let h = try ModelHarness(settings: D.settings)
+        defer { h.cleanUp() }
+        h.source.plugIn(D.ilitek())
+        h.model.start()
+        let p = try XCTUnwrap(h.model.directPipeline(for: D.ilitekID))
+        var sent = 0
+        var ended = 0
+        h.model.direct.register(p.id, source: DirectSource(touchscreen: UUID(), display: p.driving.displayID),
+                                check: { _ in nil }, send: { _ in sent += 1; return true },
+                                end: { _ in ended += 1 })
+        h.send([glassFrame(h.clock, (3,0.2,0.2))], from: D.ilitekHandle)
+        h.model.perform(.beginSetUp(D.ilitekID, .calibrate))
+        h.send([glassFrame(h.clock + 0.1, (3,0.4,0.4)), glassFrame(h.clock + 0.2)], from: D.ilitekHandle)
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(ended, 1)
+        guard case .corners(_, _, 0, nil)? = h.model.snapshot.setUp?.step else {
+            return XCTFail("The interrupted drag must not choose a corner")
+        }
+        h.tick(after: 1.1)
+        let point = try XCTUnwrap(SetUpDesk.cornerTaps(on: D.hdmi).first)
+        h.send([glassFrame(h.clock, (4,point.x,point.y)), glassFrame(h.clock + 0.1)], from: D.ilitekHandle)
+        guard case .corners(_, _, 1, nil)? = h.model.snapshot.setUp?.step else {
+            return XCTFail("The first new tap should count")
+        }
+        XCTAssertTrue(h.outputs.events.isEmpty)
+    }
+
     func testReleaseSleepUnplugAndPermissionLoss() throws {
         for interruption in 0...4 {
             let h = try ModelHarness(settings: D.settings)

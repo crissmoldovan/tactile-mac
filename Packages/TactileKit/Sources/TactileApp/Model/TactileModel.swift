@@ -427,10 +427,11 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
             lastFrames[handle] = frame
         }
         lastFrameTimes[handle] = frame.time
-        // A setup flow or a held device may see the real lift while no
-        // driving pipeline exists. Never treat release or teardown as a lift.
+        // A setup flow can begin with a finger already resting. Drop all
+        // remaining motion, but let the real empty frame clear that hold
+        // in setup as well as in the direct router.
         if pipelines[handle] == nil, let id = inputs.records[handle],
-           direct.drain(id, clear: frame.contacts.isEmpty) { return }
+           direct.drain(id, clear: frame.contacts.isEmpty), !frame.contacts.isEmpty { return }
         if setUpMode != nil {
             feedSetUpMode(frame, from: handle)
             return
