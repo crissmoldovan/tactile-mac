@@ -83,6 +83,8 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertTrue(coverage.contains("windows"))
         XCTAssertTrue(coverage.contains("Settings"))
         XCTAssertTrue(SliderPanel.endHint(.busy).contains("choose"))
+        XCTAssertTrue(SliderPanel.endHint(.busy).contains("too long"))
+        XCTAssertTrue(SliderPanel.endHint(.device).contains("touch settings"))
         XCTAssertEqual(SliderPanel.endHint(.covered), "Lift fingers. " + coverage)
         XCTAssertTrue(SliderPanel.endHint(.timeout).contains("Lift all fingers"))
     }

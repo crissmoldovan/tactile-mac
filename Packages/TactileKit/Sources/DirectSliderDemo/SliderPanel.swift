@@ -69,7 +69,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     }
 
     static func endHint(_ reason: DirectEnd) -> String {
-        if reason == .busy { return "Lift all fingers, then choose this app again in Tactile." }
+        if reason == .busy { return "Connection took too long. Please choose this app again." }
+        if reason == .device { return "Check the display and touch settings in Tactile." }
         if reason == .covered { return "Lift fingers. " + connectionHint(reason) }
         return "Stopped • \(reason.rawValue) • Lift all fingers"
     }

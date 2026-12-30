@@ -38,6 +38,7 @@ final class DirectAccess {
     @ObservationIgnored private var observation: NSObjectProtocol?
     @ObservationIgnored private var expiry: DispatchWorkItem?
 
+    @ObservationIgnored private var requestBegan: TimeInterval?
     @ObservationIgnored private var overlayNumber: Int?
     @ObservationIgnored private var obstruction: WindowObstruction?
     @ObservationIgnored private var coverageHint: String?
@@ -100,6 +101,8 @@ final class DirectAccess {
         let mapping = pipeline.driving
         channel.onEnd = { [weak self] reason in self?.stop(reason) }
         channel.onMessage = { [weak self, weak channel, weak pipeline] packet in
+            let start = ProcessInfo.processInfo.systemUptime
+            self?.requestBegan = start
             guard let self, let channel, let pipeline, let model = self.model,
                   case .request(let surface) = packet, model.direct.target == nil,
                   surface.valid, surface.screen == mapping.displayFrame,
@@ -118,7 +121,6 @@ final class DirectAccess {
                     MainActor.assumeIsolated { channel?.finish(.focus) }
                 }
             }
-            let start = ProcessInfo.processInfo.systemUptime
             channel.onTick = { [weak self, weak channel, weak pipeline] in
                 guard let self, let channel, self.link === channel, let pipeline,
                       let model = self.model, model.direct.target == nil,
@@ -183,13 +185,20 @@ final class DirectAccess {
         guard channel.send(.ready(source)) else { channel.finish(.transport); return }
         self.expiry?.cancel()
         self.expiry = nil
-        directLog.notice("Service session open")
+        let milliseconds = Int((ProcessInfo.processInfo.systemUptime - (requestBegan ?? ProcessInfo.processInfo.systemUptime)) * 1000)
+        requestBegan = nil
+        directLog.notice("Service session open after \(milliseconds, privacy: .public) ms")
         self.message = "Direct touches active"
     }
 
     func stop(_ reason: DirectEnd = .stopped) {
         guard let id = selected else { return }
         selected = nil
+        if let began = requestBegan {
+            let milliseconds = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            directLog.notice("Registration ended: \(reason.rawValue, privacy: .public) after \(milliseconds, privacy: .public) ms")
+            requestBegan = nil
+        }
         expiry?.cancel()
         expiry = nil
         if let observation { NSWorkspace.shared.notificationCenter.removeObserver(observation) }
@@ -203,7 +212,9 @@ final class DirectAccess {
         if reason == .covered, let coverageHint {
             message = coverageHint + " Then choose the app again."
         } else if reason == .busy {
-            message = "Lift all fingers and wait for the gesture to finish, then choose the app again."
+            message = "The connection didn’t settle in time. Lift any remaining fingers, then choose the app again."
+        } else if reason == .device {
+            message = "Check the display, touch settings and Accessibility access before choosing the app again."
         } else {
             message = "Direct touches ended (\(reason.rawValue)). Lift all fingers before continuing."
         }
