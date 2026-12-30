@@ -5,12 +5,13 @@ import os
 /// A local instrument panel. No hardware, network or system event APIs.
 @MainActor
 public final class SliderPanel: NSObject, NSApplicationDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
+    private lazy var window = SliderWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                   backing: .buffered, defer: false)
     private let tracks = Tracks()
     private let label = NSTextField(labelWithString: "Off • Choose this app in Tactile, then connect.")
-    private lazy var toggle = NSButton(title: "Connect", target: self, action: #selector(connect))
+    var statusText: String { label.stringValue }
+    private(set) lazy var toggle: NSButton = ConnectButton(title: "Connect", target: self, action: #selector(connect))
     private lazy var client: DirectClient = DirectClient(onBatch: { [weak self] batch in
         guard let self else { return }
         self.tracks.bank.apply(batch) { self.client.position(inView: $0) }
@@ -35,6 +36,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     public override init() { super.init() }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        directLog.notice("Slider app started")
         window.title = "Independent sliders"
         window.isReleasedWhenClosed = false
         window.contentMinSize = CGSize(width: 520, height: 360)
@@ -58,6 +60,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        directLog.notice("Slider window shown: \(self.window.isVisible, privacy: .public), key: \(self.window.isKeyWindow, privacy: .public)")
     }
 
     static func connectionHint(_ reason: DirectEnd) -> String {
@@ -88,6 +91,43 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     public func applicationWillTerminate(_ notification: Notification) { client.stop() }
+}
+
+// Observe this window only. No global input monitor or event data.
+@MainActor
+private final class SliderWindow: NSWindow {
+    private var reportedPress = false
+
+    override func becomeKey() {
+        super.becomeKey()
+        directLog.notice("Slider window became key")
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !reportedPress && [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
+            reportedPress = true
+            directLog.notice("First mouse down in slider window")
+        }
+        super.sendEvent(event)
+    }
+}
+
+@MainActor
+private final class ConnectButton: NSButton {
+    private var reportedDraw = false
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if !reportedDraw {
+            reportedDraw = true
+            directLog.notice("Connect drawn, enabled: \(self.isEnabled, privacy: .public)")
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        directLog.notice("Press reached slider button")
+        super.mouseDown(with: event)
+    }
 }
 
 @MainActor

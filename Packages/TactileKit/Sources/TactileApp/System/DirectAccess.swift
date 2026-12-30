@@ -21,7 +21,9 @@ final class DirectAccess {
     @ObservationIgnored private var expiry: DispatchWorkItem?
 
     func choose(_ id: TouchscreenID) {
+        directLog.notice("Choose app action received")
         guard selected == nil, model?.directPipeline(for: id) != nil else {
+            directLog.notice("Grant unavailable: selection busy or touchscreen not ready")
             message = "Use a paired, unmirrored multi-touch display with exclusive access. Touch and lift once if its input is unknown."
             return
         }
@@ -29,7 +31,12 @@ final class DirectAccess {
         panel.allowedContentTypes = [.application]
         panel.prompt = "Allow for one session"
         panel.message = "Choose a signed app to receive individual touches on this display while its window is active."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        directLog.notice("Requesting one-session grant")
+        guard panel.runModal() == .OK, let url = panel.url else {
+            directLog.notice("App chooser cancelled")
+            return
+        }
+        directLog.notice("App chooser returned a selection")
         do {
             let identity = try AppIdentity(application: url)
             guard let pipeline = model?.directPipeline(for: id) else { throw DirectEnd.device }

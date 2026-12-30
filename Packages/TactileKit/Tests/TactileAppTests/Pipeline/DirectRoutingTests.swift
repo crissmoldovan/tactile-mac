@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import XCTest
 @testable import DirectSliderDemo
@@ -9,6 +10,21 @@ import TactileScreens
 
 @MainActor
 final class DirectRoutingTests: XCTestCase {
+    func testDetachedConnectButtonReachesTheWindowCheckAndStaysDisconnected() {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        let button = panel.toggle
+        XCTAssertNil(button.window)
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertTrue(button.target === panel)
+        XCTAssertEqual(button.title, "Connect")
+        XCTAssertNotEqual(panel.statusText, SliderPanel.connectionHint(.focus))
+        button.performClick(nil)
+        XCTAssertEqual(panel.statusText, SliderPanel.connectionHint(.focus))
+        XCTAssertEqual(button.title, "Connect")
+        XCTAssertNil(button.window)
+    }
+
     func testConnectDistinguishesLocalFailuresWithoutOpeningAWindow() {
         let failures: [DirectEnd] = [.focus, .geometry, .transport, .invalid, .busy]
         let hints = failures.map { SliderPanel.connectionHint($0) }
