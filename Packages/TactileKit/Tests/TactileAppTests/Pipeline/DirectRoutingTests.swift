@@ -16,12 +16,13 @@ final class DirectRoutingTests: XCTestCase {
         var accepts = true
     }
 
-    private func setupRoute(rejection: RejectionRules = .none)
+    private func setupRoute(rejection: RejectionRules = .none, mapping: TouchMapping? = nil)
         -> (TouchPipeline, DirectRouter, RecordingOutputs, Capture) {
         let outputs = RecordingOutputs()
         let route = DirectRouter()
         let capture = Capture()
-        let driving = DeskFixture.driving(on: DeskFixture.hdmi, diagonal: 23.8, rejection: rejection)
+        var driving = DeskFixture.driving(on: DeskFixture.hdmi, diagonal: 23.8, rejection: rejection)
+        if let mapping { driving.mapping = mapping }
         let pipeline = TouchPipeline(id: DeskFixture.ilitekID, driving: driving,
                                      outputs: outputs, cancelOther: { _, _ in XCTFail() })
         pipeline.direct = route
@@ -30,6 +31,31 @@ final class DirectRoutingTests: XCTestCase {
                        send: { capture.frames.append($0); return capture.accepts },
                        end: { capture.failures.append($0) })
         return (pipeline, route, outputs, capture)
+    }
+
+    func testSplitScanKeepsFirstReportTimeAndMapsBothFingersBeforeDelivery() throws {
+        var display = DeskFixture.hdmi
+        display.rotation = 90
+        let fit = GlassAlignment(pictureRect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+        let mapping = try XCTUnwrap(TouchMapping(orientation: Orientation(quarterTurns: 0, isFlipped: true),
+                                                 alignment: fit, display: display, content: nil))
+        let (p, _, out, c) = setupRoute(mapping: mapping)
+        var reader = TouchFrameBuilder()
+        let a = SlotReading(slot: 0, contactID: 2, tip: true, position: CGPoint(x: 0.375, y: 0.5))
+        let b = SlotReading(slot: 0, contactID: 9, tip: true, position: CGPoint(x: 0.625, y: 0.625))
+        XCTAssertNil(reader.add(TouchReport(contactCount: 2, scanTime: 67, slots: [a]), at: 12.125))
+        let scan = try XCTUnwrap(reader.add(TouchReport(contactCount: 0, slots: [b]), at: 12.130))
+        p.handle(scan)
+        let frame = try XCTUnwrap(c.frames.first)
+        var receiver = DirectReceiver(source: frame.source)
+        let batch = try receiver.receive(frame, now: 12.14)
+        XCTAssertEqual(batch.source.display, display.displayID)
+        XCTAssertEqual(batch.time, 12.125)
+        XCTAssertEqual(batch.events.map(\.phase), [.down, .down])
+        // Flip x, normalize to the middle half, then rotate clockwise.
+        XCTAssertEqual(batch.events.map(\.point.position), [CGPoint(x: 0.5, y: 0.75), CGPoint(x: 0.25, y: 0.25)])
+        XCTAssertTrue(out.events.isEmpty)
+        XCTAssertTrue(out.record.warps.isEmpty)
     }
 
     func testLiveContactsBypassEveryPointerActionAndRenewIDs() throws {
