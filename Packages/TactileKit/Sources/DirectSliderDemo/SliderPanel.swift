@@ -29,7 +29,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
             self.tracks.bank.reset()
             self.tracks.needsDisplay = true
             self.toggle.title = "Connect"
-            self.label.stringValue = "Stopped • \(reason.rawValue) • Lift all fingers"
+            self.label.stringValue = Self.endHint(reason)
         }
     })
 
@@ -68,6 +68,11 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         return tracks
     }
 
+    static func endHint(_ reason: DirectEnd) -> String {
+        if reason == .covered { return "Lift fingers. " + connectionHint(reason) }
+        return "Stopped • \(reason.rawValue) • Lift all fingers"
+    }
+
     static func connectionHint(_ reason: DirectEnd) -> String {
         switch reason {
         case .focus: "Bring the full slider window to the front."
@@ -75,7 +80,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         case .transport: "Check the one-minute grant in Tactile."
         case .invalid: "Couldn’t verify the local Tactile connection."
         case .busy: "Already connected. Stop before reconnecting."
-        case .covered: "Make the entire slider area visible."
+        case .covered: "Show all sliders. Move other windows aside."
         case .device: "Check the touchscreen in Tactile."
         case .timeout: "Connection expired. Choose this app again."
         case .rejected: "Lift all fingers and check the touch settings."

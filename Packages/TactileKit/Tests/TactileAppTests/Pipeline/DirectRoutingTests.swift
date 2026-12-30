@@ -77,7 +77,12 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertTrue(hints[2].contains("grant"))
         XCTAssertTrue(hints[3].contains("verify"))
         XCTAssertTrue(hints[4].contains("connected"))
-        XCTAssertNotEqual(SliderPanel.connectionHint(.covered), SliderPanel.connectionHint(.focus))
+        let coverage = SliderPanel.connectionHint(.covered)
+        XCTAssertNotEqual(coverage, SliderPanel.connectionHint(.focus))
+        XCTAssertTrue(coverage.contains("all sliders"))
+        XCTAssertTrue(coverage.contains("windows"))
+        XCTAssertEqual(SliderPanel.endHint(.covered), "Lift fingers. " + coverage)
+        XCTAssertTrue(SliderPanel.endHint(.timeout).contains("Lift all fingers"))
     }
 
     private final class Capture {

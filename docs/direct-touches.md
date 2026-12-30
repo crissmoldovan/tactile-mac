@@ -15,7 +15,9 @@ An application may request the individual fingers on **one paired touchscreen** 
 
 The minute starts when Tactile grants access. **Waiting for the app** means the local listener is open. It does not confirm that an app has connected. A button click in the receiver has to reach its action handler, pass the local window checks and open the socket before either process can verify the other. The listener remains available if an incoming peer fails verification. Once a verified client connects, the listener closes and only that connection can finish registration.
 
-In the slider sample, bring the window to the front for a focus failure and keep its entire frame inside the paired display for a geometry failure. For a coverage failure, make sure the whole slider area is visible. AppKit can report a visible rectangle larger than the control. The SDK requires that rectangle to contain the entire control and registers only the control’s bounds. Tactile checks for overlapping windows separately.
+In the slider sample, bring the window to the front for a focus failure and keep its entire frame inside the paired display for a geometry failure. For a coverage failure, show the whole slider area and move any overlapping windows aside. AppKit can report a visible rectangle larger than the control. The SDK requires that rectangle to contain the entire control and registers only the control’s bounds. Tactile checks for overlapping windows separately. Both checks can report `.covered`.
+
+The receiving app must stop direct input before covering its controls with another view inside the same window. Tactile can detect a separate overlapping window but cannot inspect the app’s internal view stacking.
 
 For a transport failure, check that the grant is still open. For an identity failure, verify that both apps are the intended signed builds. Granting the receiver Accessibility or Input Monitoring is unnecessary.
 
