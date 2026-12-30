@@ -8,14 +8,22 @@ An application may request the individual fingers on **one paired touchscreen** 
 
 1. Place an unobstructed app window entirely within the paired, unmirrored display. Enable multi-finger behaviour in Tactile. Use the touch interface with exclusive access. An unknown, mouse-only or ambiguous source cannot be granted. A newly connected device may need a touch and lift before the input source is known.
 2. In that touchscreen’s settings, under **Direct touches**, choose the receiving app. The grant applies to the selected app identity and current mapping and expires after one session. No app is authorised at launch.
-3. Bring the receiving window to the front and connect explicitly within one minute with all fingers up. Wait for the ready callback. If setup, the gesture tester or a desktop gesture is using that panel, finish it first.
+3. Close Settings or move it clear of the controls. Bring the receiving window to the front and connect explicitly within one minute. Lift all fingers and wait for the ready callback before touching the controls. If setup, the gesture tester or a desktop gesture is using that panel, finish it first.
 4. To return to desktop input, disconnect in the receiving app or use **Stop direct touches**. Lift all fingers. After an interruption, repeat the grant and connection. A finger already on the glass must never acquire a different surface.
 
 ## If Connect does not start a session
 
 The minute starts when Tactile grants access. **Waiting for the app** means the local listener is open. It does not confirm that an app has connected. A button click in the receiver has to reach its action handler, pass the local window checks and open the socket before either process can verify the other. The listener remains available if an incoming peer fails verification. Once a verified client connects, the listener closes and only that connection can finish registration.
 
-In the slider sample, bring the window to the front for a focus failure and keep its entire frame inside the paired display for a geometry failure. For a coverage failure, show the whole slider area and move any overlapping windows aside. AppKit can report a visible rectangle larger than the control. The SDK requires that rectangle to contain the entire control and registers only the control’s bounds. Tactile checks for overlapping windows separately. Both checks can report `.covered`.
+The tap on **Connect** belongs to the desktop. Tactile checks immediately and, if that gesture is still settling or a window still covers the controls, checks again on the connection heartbeat for up to one second. No direct contact is delivered during this interval. Keep the receiver in front and wait for **Direct** before starting a new group. A lost connection, focus change or invalid mapping stops the handoff. Once connected, any new obstruction cancels direct delivery immediately on detection.
+
+When troubleshooting the slider sample, check the last successful stage before trying again.
+
+- If the picker does not appear on a newly connected screen, tap a blank area of that screen and lift once. Tactile needs a contact from the multi-touch interface to identify it.
+- If a tap on **Connect** reports `.busy`, let the desktop gesture finish. A tap can still be settling after you lift your finger. For a mouse-only check, grant access again, then use the mouse for **Connect**.
+- For a focus failure, bring the receiving window to the front. For a geometry failure, move the whole window onto the paired display.
+- For a coverage failure, show the whole slider area and move any overlapping windows aside. AppKit can report a visible rectangle larger than the control. The SDK requires that rectangle to contain the entire control and registers only the control’s bounds. If the log already says **Client window and surface validated**, the service separately checks the windows in front of the registered area. Both checks can report `.covered`.
+- If the channel closed after the two apps authenticated, choose the app again in Tactile before pressing **Connect**. The first connection used the grant.
 
 The receiving app must stop direct input before covering its controls with another view inside the same window. Tactile can detect a separate overlapping window but cannot inspect the app’s internal view stacking.
 
@@ -28,7 +36,7 @@ In Console, filter by subsystem `TactileDirect` and category `connection`. Check
 3. The sample records the Connect action and validates its control surface. The client connects and the service accepts. Both sides check the kernel identity and signing requirement. A refusal records the failing stage and, where available, a numeric system error.
 4. The client sends its registration. Only after the service accepts the window and mapping do both sides report an open session. Closing the listener after authentication is normal.
 
-These diagnostics omit contact data, window titles, identifiers and audit tokens. A synthetic exchange between signed processes checks the transport and framing. It cannot verify button delivery, window eligibility or physical touch routing.
+When a window blocks registration, Tactile reports the first obstruction in Settings. Its local log includes the kind of window, the owning process number and its rectangle in desktop points when available. The receiver only gets `.covered`. The log omits application names, window titles, contact data and audit tokens. A synthetic exchange between signed processes checks the transport and framing. It cannot verify physical touch routing.
 
 ## Integrating
 

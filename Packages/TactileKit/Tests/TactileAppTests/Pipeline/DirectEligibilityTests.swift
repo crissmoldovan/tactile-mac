@@ -9,6 +9,96 @@ import TactileScreens
 final class DirectEligibilityTests: XCTestCase {
     private typealias D = DeskFixture
 
+    func testConnectTapSettlesBeforeFirstIndependentGroup() throws {
+        let h = try ModelHarness(settings: D.settings)
+        defer { h.cleanUp() }
+        h.source.plugIn(D.ilitek())
+        h.model.start()
+        let p = try XCTUnwrap(h.model.directPipeline(for: D.ilitekID))
+        let start = h.clock
+        h.send([glassFrame(start, (1,0.2,0.2)), glassFrame(start + 0.06)], from: D.ilitekHandle)
+        XCTAssertEqual(h.outputs.count(.down), 1)
+        XCTAssertEqual(h.outputs.count(.up), 1)
+        XCTAssertFalse(p.canStartDirect)
+        XCTAssertEqual(DirectHandoff.evaluate(idle: p.canStartDirect, elapsed: 0) {
+            XCTFail("Do not start while the click is settling")
+            return nil
+        }, .waiting)
+        XCTAssertNil(h.model.direct.target)
+        h.tick(after: 0.65)
+        XCTAssertTrue(p.canStartDirect)
+        XCTAssertEqual(DirectHandoff.evaluate(idle: p.canStartDirect, elapsed: 0.65) { nil }, .ready)
+        var counts: [Int] = []
+        h.model.direct.register(p.id, source: DirectSource(touchscreen: UUID(), display: p.driving.displayID),
+                                check: { _ in nil }, send: { counts.append($0.points.count); return true },
+                                end: { _ in })
+        h.send([glassFrame(h.clock + 0.01, (1,0.2,0.2), (2,0.8,0.7)), glassFrame(h.clock + 0.06)],
+               from: D.ilitekHandle)
+        XCTAssertEqual(counts, [2,0])
+        XCTAssertEqual(h.outputs.count(.down), 1)
+        XCTAssertEqual(h.outputs.count(.up), 1)
+    }
+
+    func testConnectWaitIsBoundedAndNeverAcceptsAnObstruction() {
+        XCTAssertEqual(DirectHandoff.evaluate(idle: true, elapsed: 0) { nil }, .ready)
+        XCTAssertEqual(DirectHandoff.evaluate(idle: false, elapsed: 0.4) { nil }, .waiting)
+        XCTAssertEqual(DirectHandoff.evaluate(idle: false, elapsed: 1) { nil }, .refused(.busy))
+        XCTAssertEqual(DirectHandoff.evaluate(idle: true, elapsed: 1.1) { nil }, .refused(.busy))
+        XCTAssertEqual(DirectHandoff.evaluate(idle: true, elapsed: 0) { .covered }, .waiting)
+        XCTAssertEqual(DirectHandoff.evaluate(idle: true, elapsed: 1) { .covered }, .refused(.covered))
+        for error in [DirectEnd.focus, .device, .geometry, .invalid] {
+            XCTAssertEqual(DirectHandoff.evaluate(idle: true, elapsed: 0.5) { error }, .refused(error))
+        }
+    }
+
+    func testPickerExplainsFirstTouchBeforeGrant() throws {
+        let h = try ModelHarness(settings: D.settings)
+        defer { h.cleanUp() }
+        h.source.statusWhenTaken[D.ilitekHandle] = D.taken(origin: .undetermined)
+        h.source.plugIn(D.ilitek())
+        h.model.start()
+        let access = DirectAccess()
+        access.model = h.model
+        XCTAssertNil(h.model.directPipeline(for: D.ilitekID))
+        access.choose(D.ilitekID)
+        XCTAssertTrue(access.message.hasPrefix("Tap this touchscreen once"))
+        XCTAssertNil(access.selected)
+    }
+
+    func testCoverageReportsOnlyTheFirstBlockingWindow() {
+        let rect = CGRect(x: -1600, y: -300, width: 720, height: 480)
+        let surface = DirectSurface(window: 7, display: 2, screen: rect, bounds: rect,
+                                    region: rect.insetBy(dx: 20, dy: 20), scale: 1)
+        func row(_ number: Int, _ pid: Int, _ frame: CGRect, alpha: Double = 1) -> [String: Any] {
+            [kCGWindowNumber as String: number, kCGWindowOwnerPID as String: pid,
+             kCGWindowBounds as String: frame.dictionaryRepresentation,
+             kCGWindowAlpha as String: alpha, kCGWindowLayer as String: 0]
+        }
+        let target = row(7, 42, rect)
+        let overlap = rect.insetBy(dx: 120, dy: 100)
+        let settings = row(8, 41, overlap)
+        let outside = row(9, 44, rect.offsetBy(dx: 800, dy: 0))
+        var reports: [WindowObstruction] = []
+        func check(_ rows: [[String: Any]]) -> DirectEnd? {
+            WindowEligibility.evaluate(surface, pid: 42, points: [], windows: rows) { reports.append($0) }
+        }
+        XCTAssertNil(check([outside, row(5, 43, rect, alpha: 0), target, settings]))
+        XCTAssertTrue(reports.isEmpty)
+        XCTAssertEqual(check([outside, settings, row(6, 43, rect), target]), .covered)
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(reports.first?.pid, 41)
+        XCTAssertEqual(reports.first?.bounds, overlap)
+        XCTAssertEqual(reports.first?.window, 8)
+        XCTAssertEqual(reports.first?.kind(service: 41, settings: 8, overlay: 11, client: 42), .settings)
+        XCTAssertEqual(reports.first?.kind(service: 41, settings: 11, overlay: 8, client: 42), .overlay)
+        XCTAssertEqual(reports.first?.kind(service: 45, settings: 8, overlay: 8, client: 42), .other)
+        XCTAssertEqual(check([row(10, 42, overlap), target]), .covered)
+        XCTAssertEqual(reports.last?.kind(service: 41, settings: 8, overlay: nil, client: 42), .receiver)
+        XCTAssertEqual(check([[kCGWindowOwnerPID as String: 43], target]), .covered)
+        XCTAssertNil(reports.last?.bounds)
+        XCTAssertEqual(reports.last?.pid, 43)
+    }
+
     func testNegativeOriginAndOverlaysIncludingSameProcess() {
         let rect = CGRect(x: -1000, y: -50, width: 1000, height: 800)
         let s = DirectSurface(window: 7, display: 2, screen: rect, bounds: rect,

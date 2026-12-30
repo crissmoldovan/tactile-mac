@@ -17,7 +17,7 @@ struct DirectAccessSection: View {
                 Button("Choose an app…") { access.choose(touchscreen.id) }
                     .disabled(touchscreen.mode != .driving || !touchscreen.behaviour.multiFingerAvailable)
                 Text(access.message.isEmpty
-                     ? "Off. An allowed app can receive each finger in its active window instead of clicks and gestures."
+                     ? "Off. Tap this touchscreen once and lift before choosing an app. The app can then receive individual touches in its active window."
                      : access.message)
                     .foregroundStyle(.secondary)
             }

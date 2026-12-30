@@ -22,7 +22,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         switch status {
         case .connecting:
             self.toggle.title = "Stop"
-            self.label.stringValue = "Connecting…"
+            self.label.stringValue = "Connecting… Lift your fingers and wait for Direct."
         case .ready:
             self.label.stringValue = "Direct • Drag two or more tracks"
         case .ended(let reason):
@@ -69,6 +69,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     }
 
     static func endHint(_ reason: DirectEnd) -> String {
+        if reason == .busy { return "Lift all fingers, then choose this app again in Tactile." }
         if reason == .covered { return "Lift fingers. " + connectionHint(reason) }
         return "Stopped • \(reason.rawValue) • Lift all fingers"
     }
@@ -80,7 +81,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         case .transport: "Check the one-minute grant in Tactile."
         case .invalid: "Couldn’t verify the local Tactile connection."
         case .busy: "Already connected. Stop before reconnecting."
-        case .covered: "Show all sliders. Move other windows aside."
+        case .covered: "Show all sliders. Move Settings or other windows aside."
         case .device: "Check the touchscreen in Tactile."
         case .timeout: "Connection expired. Choose this app again."
         case .rejected: "Lift all fingers and check the touch settings."

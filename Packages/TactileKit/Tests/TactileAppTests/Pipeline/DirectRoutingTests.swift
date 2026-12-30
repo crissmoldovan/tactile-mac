@@ -81,6 +81,8 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertNotEqual(coverage, SliderPanel.connectionHint(.focus))
         XCTAssertTrue(coverage.contains("all sliders"))
         XCTAssertTrue(coverage.contains("windows"))
+        XCTAssertTrue(coverage.contains("Settings"))
+        XCTAssertTrue(SliderPanel.endHint(.busy).contains("choose"))
         XCTAssertEqual(SliderPanel.endHint(.covered), "Lift fingers. " + coverage)
         XCTAssertTrue(SliderPanel.endHint(.timeout).contains("Lift all fingers"))
     }

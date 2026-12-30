@@ -71,6 +71,8 @@ public final class TouchCircleOverlay {
     }
 
     private var window: NSWindow?
+    /// Lets the host identify a dismissed overlay in a stale window list.
+    package var windowNumber: Int? { window?.windowNumber }
     private var ordered = false
     private var prediction = CirclePrediction()
     private var previousLead = 0

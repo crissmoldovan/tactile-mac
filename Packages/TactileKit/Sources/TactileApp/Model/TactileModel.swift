@@ -450,7 +450,13 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
         updateTicking()
     }
 
-    func clearDirectOverlay(on display: UInt32) {
+    func needsFirstDirectTouch(_ id: TouchscreenID) -> Bool {
+        guard let item = resolved.values.first(where: { $0.id == id }),
+              let device = inputs.connected.first(where: { $0.handle == item.handle }) else { return false }
+        return device.status.state == .taken && device.status.touchOrigin == .undetermined
+    }
+
+    func clearDirectOverlay(on display: UInt32) -> Int? {
         (outputs as? LivePipelineOutputs)?.closeDirectOverlay(on: display)
     }
 

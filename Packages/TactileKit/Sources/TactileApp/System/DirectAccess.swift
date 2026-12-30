@@ -6,6 +6,24 @@ import os
 import TactileDirect
 import TactileScreens
 
+enum DirectHandoff: Equatable {
+    case waiting, ready, refused(DirectEnd)
+
+    @MainActor static func evaluate(idle: Bool, elapsed: TimeInterval,
+                                    check: () -> DirectEnd?) -> Self {
+        // Only before registration. A tap can outlive mouse-up, and the window
+        // server can still list an overlay for one turn after orderOut.
+        let expired = elapsed >= 1
+        guard idle else { return expired ? .refused(.busy) : .waiting }
+        if let reason = check() {
+            if reason == .covered && !expired { return .waiting }
+            return .refused(reason)
+        }
+        guard !expired else { return .refused(.busy) }
+        return .ready
+    }
+}
+
 /// One approval per launch, pairing and app. It is never copied with settings.
 /// The client must also explicitly register its currently key window.
 @MainActor @Observable
@@ -20,8 +38,17 @@ final class DirectAccess {
     @ObservationIgnored private var observation: NSObjectProtocol?
     @ObservationIgnored private var expiry: DispatchWorkItem?
 
+    @ObservationIgnored private var overlayNumber: Int?
+    @ObservationIgnored private var obstruction: WindowObstruction?
+    @ObservationIgnored private var coverageHint: String?
+
     func choose(_ id: TouchscreenID) {
         directLog.notice("Choose app action received")
+        if selected == nil, model?.needsFirstDirectTouch(id) == true {
+            directLog.notice("Grant unavailable: waiting for first touch report")
+            message = "Tap this touchscreen once, lift your finger, then choose an app again."
+            return
+        }
         guard selected == nil, model?.directPipeline(for: id) != nil else {
             directLog.notice("Grant unavailable: selection busy or touchscreen not ready")
             message = "Use a paired, unmirrored multi-touch display with exclusive access. Touch and lift once if its input is unknown."
@@ -31,6 +58,7 @@ final class DirectAccess {
         panel.allowedContentTypes = [.application]
         panel.prompt = "Allow for one session"
         panel.message = "Choose a signed app to receive individual touches on this display while its window is active."
+        message = ""
         directLog.notice("Requesting one-session grant")
         guard panel.runModal() == .OK, let url = panel.url else {
             directLog.notice("App chooser cancelled")
@@ -53,7 +81,7 @@ final class DirectAccess {
             selected = id
             app = identity.identifier + " (" + identity.team + ")"
             directLog.notice("Grant issued, one minute to register")
-            message = "Waiting for the app. Start direct touches in its active window within one minute."
+            message = "Waiting for the app. Move Settings clear of the controls, then connect in the app within one minute."
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated { self?.stop(.timeout) }
             }
@@ -69,34 +97,19 @@ final class DirectAccess {
     private func accept(_ channel: DirectChannel, id: TouchscreenID, pipeline: TouchPipeline) {
         link = channel
         listener = nil
+        let mapping = pipeline.driving
         channel.onEnd = { [weak self] reason in self?.stop(reason) }
         channel.onMessage = { [weak self, weak channel, weak pipeline] packet in
             guard let self, let channel, let pipeline, let model = self.model,
                   case .request(let surface) = packet, model.direct.target == nil,
-                  surface.valid, surface.screen == pipeline.driving.displayFrame,
-                  surface.display == pipeline.driving.displayID else {
+                  surface.valid, surface.screen == mapping.displayFrame,
+                  surface.display == mapping.displayID else {
                 channel?.finish(.invalid)
                 return
             }
-            let pid = channel.pid
-            let check: ([CGPoint]) -> DirectEnd? = { [weak model, weak pipeline] points in
-                guard let model, let pipeline, model.directPipeline(for: id) === pipeline,
-                      AXIsProcessTrusted() else { return .device }
-                return WindowEligibility.live(surface, pid: pid, points: points)
-            }
-            guard pipeline.canStartDirect else { channel.finish(.busy); return }
-            model.clearDirectOverlay(on: surface.display)
-            if let reason = check([]) { channel.finish(reason); return }
-            let source = DirectSource(touchscreen: UUID(), display: surface.display)
-            model.direct.register(id, source: source, check: check, send: { [weak channel] frame in
-                guard let channel else { return false }
-                let age = ProcessInfo.processInfo.systemUptime - frame.time
-                guard (0...0.1).contains(age) else { channel.finish(.timeout); return false }
-                return channel.send(.frame(frame))
-            }, end: { [weak channel] reason in channel?.finish(reason) })
-            guard self.link === channel else { return }
+            // One authenticated request, including while its tap settles.
             channel.onMessage = { [weak channel] _ in channel?.finish(.invalid) }
-            channel.onTick = { [weak model] in model?.direct.checkWindow() }
+            let pid = channel.pid
             self.observation = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
             ) { [weak channel] note in
@@ -105,12 +118,73 @@ final class DirectAccess {
                     MainActor.assumeIsolated { channel?.finish(.focus) }
                 }
             }
-            guard channel.send(.ready(source)) else { channel.finish(.transport); return }
-            self.expiry?.cancel()
-            self.expiry = nil
-            directLog.notice("Service session open")
-            self.message = "Direct touches active"
+            let start = ProcessInfo.processInfo.systemUptime
+            channel.onTick = { [weak self, weak channel, weak pipeline] in
+                guard let self, let channel, self.link === channel, let pipeline,
+                      let model = self.model, model.direct.target == nil,
+                      model.directPipeline(for: id) === pipeline, pipeline.driving == mapping,
+                      AXIsProcessTrusted() else {
+                    channel?.finish(.device)
+                    return
+                }
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                    channel.finish(.focus)
+                    return
+                }
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                self.attemptRegistration(channel, model: model, pipeline: pipeline,
+                                         surface: surface, elapsed: elapsed)
+            }
+            channel.onTick?()
         }
+    }
+
+    private func attemptRegistration(_ channel: DirectChannel, model: TactileModel,
+                                     pipeline: TouchPipeline, surface: DirectSurface,
+                                     elapsed: TimeInterval) {
+        let id = pipeline.id
+        let pid = channel.pid
+        let mapping = pipeline.driving
+        let check: ([CGPoint]) -> DirectEnd? = { [weak self, weak model, weak pipeline] points in
+            guard let self, let model, let pipeline, model.directPipeline(for: id) === pipeline,
+                  pipeline.driving == mapping, AXIsProcessTrusted() else { return .device }
+            return WindowEligibility.live(surface, pid: pid, points: points) { block in
+                if self.obstruction != block {
+                    self.obstruction = block
+                    self.coverageHint = block.describe(client: pid, overlay: self.overlayNumber)
+                }
+            }
+        }
+        let decision = DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: elapsed) {
+            if let number = model.clearDirectOverlay(on: surface.display) { overlayNumber = number }
+            return check([])
+        }
+        switch decision {
+        case .refused(let reason):
+            channel.finish(reason)
+            return
+        case .waiting:
+            message = coverageHint ?? "Waiting for the tap to finish. Lift all fingers."
+            return
+        case .ready:
+            obstruction = nil
+            coverageHint = nil
+            overlayNumber = nil
+        }
+        let source = DirectSource(touchscreen: UUID(), display: surface.display)
+        model.direct.register(id, source: source, check: check, send: { [weak channel] frame in
+            guard let channel else { return false }
+            let age = ProcessInfo.processInfo.systemUptime - frame.time
+            guard (0...0.1).contains(age) else { channel.finish(.timeout); return false }
+            return channel.send(.frame(frame))
+        }, end: { [weak channel] reason in channel?.finish(reason) })
+        guard self.link === channel else { return }
+        channel.onTick = { [weak model] in model?.direct.checkWindow() }
+        guard channel.send(.ready(source)) else { channel.finish(.transport); return }
+        self.expiry?.cancel()
+        self.expiry = nil
+        directLog.notice("Service session open")
+        self.message = "Direct touches active"
     }
 
     func stop(_ reason: DirectEnd = .stopped) {
@@ -126,24 +200,78 @@ final class DirectAccess {
         link?.finish(reason)
         link = nil
         app = ""
-        message = "Direct touches ended (\(reason.rawValue)). Lift all fingers before continuing."
+        if reason == .covered, let coverageHint {
+            message = coverageHint + " Then choose the app again."
+        } else if reason == .busy {
+            message = "Lift all fingers and wait for the gesture to finish, then choose the app again."
+        } else {
+            message = "Direct touches ended (\(reason.rawValue)). Lift all fingers before continuing."
+        }
+        obstruction = nil
+        coverageHint = nil
+        overlayNumber = nil
+    }
+}
+
+/// Metadata about the first obstruction stays in Tactile. The app only sees
+/// .covered, never information about another process or its windows.
+struct WindowObstruction: Equatable {
+    enum Kind: String { case settings, overlay, service, receiver, other }
+
+    let pid: pid_t?
+    let window: Int?
+    let bounds: CGRect?
+
+    init(row: [String: Any], bounds: CGRect?) {
+        pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+        window = (row[kCGWindowNumber as String] as? NSNumber)?.intValue
+        self.bounds = bounds
+    }
+
+    func kind(service: pid_t, settings: Int?, overlay: Int?, client: pid_t) -> Kind {
+        if pid == service {
+            if let window, window == settings { return .settings }
+            if let window, window == overlay { return .overlay }
+            return .service
+        }
+        return pid == client ? .receiver : .other
+    }
+
+    @MainActor func describe(client: pid_t, overlay: Int?) -> String {
+        let kind = kind(service: getpid(), settings: SettingsWindow.window?.windowNumber,
+                        overlay: overlay, client: client)
+        let rect = bounds.map { NSStringFromRect($0) } ?? "unreadable"
+        directLog.notice("Control area blocked: \(kind.rawValue, privacy: .public), owner PID \(pid ?? -1, privacy: .public), bounds \(rect, privacy: .public)")
+        guard bounds != nil else { return "Tactile couldn’t verify the visible area. Bring the control window to the front." }
+        switch kind {
+        case .settings: return "Move the Settings window away from the controls."
+        case .overlay: return "Tactile’s touch indicator is still covering the controls."
+        case .service: return "Move the other Tactile window away from the controls."
+        case .receiver: return "Close the receiving app’s other window over the controls."
+        case .other:
+            if let pid, let name = NSRunningApplication(processIdentifier: pid)?.localizedName {
+                return "Move the \(name) window away from the controls."
+            }
+            return "Move overlapping windows away from the controls."
+        }
     }
 }
 
 /// Window numbers are meaningful only with the authenticated process and
 /// display. Even another window of that process can obscure the controls.
 enum WindowEligibility {
-    @MainActor static func live(_ surface: DirectSurface, pid: pid_t, points: [CGPoint]) -> DirectEnd? {
+    @MainActor static func live(_ surface: DirectSurface, pid: pid_t, points: [CGPoint],
+                                blocked: (WindowObstruction) -> Void) -> DirectEnd? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return .focus }
         guard CGDisplayIsOnline(surface.display) != 0, CGDisplayIsInMirrorSet(surface.display) == 0,
               CGDisplayBounds(surface.display) == surface.screen,
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else { return .geometry }
-        return evaluate(surface, pid: pid, points: points, windows: windows)
+        return evaluate(surface, pid: pid, points: points, windows: windows, blocked: blocked)
     }
 
     static func evaluate(_ surface: DirectSurface, pid: pid_t, points: [CGPoint],
-                         windows: [[String: Any]]) -> DirectEnd? {
+                         windows: [[String: Any]], blocked: (WindowObstruction) -> Void = { _ in }) -> DirectEnd? {
         guard surface.valid, pid > 0 else { return .invalid }
         for point in points {
             let local = surface.relative(point)
@@ -152,14 +280,20 @@ enum WindowEligibility {
         for row in windows {
             if (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue == 0 { continue }
             guard let dict = row[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: dict as CFDictionary) else { return .covered }
+                  let rect = CGRect(dictionaryRepresentation: dict as CFDictionary) else {
+                blocked(WindowObstruction(row: row, bounds: nil))
+                return .covered
+            }
             if (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value == surface.window {
                 guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                       (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                       rect == surface.bounds else { return .geometry }
                 return nil
             }
-            if rect.intersects(surface.region) { return .covered }
+            if rect.intersects(surface.region) {
+                blocked(WindowObstruction(row: row, bounds: rect))
+                return .covered
+            }
             // Even a non-overlapping sibling can now be the key window.
             if (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 { return .focus }
