@@ -1,0 +1,246 @@
+import Darwin
+import DirectPeer
+import Foundation
+import Security
+
+/// Untrusted input never supplies a code requirement. Only identifiers extracted
+/// from the selected, validated application are used to build the peer pin.
+package struct AppIdentity {
+    package let identifier: String
+    package let team: String
+    private let requirement: SecRequirement
+
+    private init(identifier: String, team: String) throws {
+        guard identifier.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil,
+              team.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil else {
+            throw DirectEnd.invalid
+        }
+        let text = """
+        anchor apple generic and identifier "\(identifier)" and \
+        certificate 1[field.1.2.840.113635.100.6.2.6] exists and \
+        certificate leaf[field.1.2.840.113635.100.6.1.13] exists and \
+        certificate leaf[subject.OU] = "\(team)"
+        """
+        var compiled: SecRequirement?
+        guard SecRequirementCreateWithString(text as CFString, [], &compiled) == errSecSuccess,
+              let compiled else { throw DirectEnd.invalid }
+        self.identifier = identifier
+        self.team = team
+        requirement = compiled
+    }
+
+    package init(application url: URL) throws {
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess,
+              let details = info as? [String: Any],
+              let identifier = details[kSecCodeInfoIdentifier as String] as? String,
+              let team = details[kSecCodeInfoTeamIdentifier as String] as? String else {
+            throw DirectEnd.invalid
+        }
+        try self.init(identifier: identifier, team: team)
+        let strict = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate)
+        guard SecStaticCodeCheckValidity(code, strict, requirement) == errSecSuccess else {
+            throw DirectEnd.invalid
+        }
+    }
+
+    static func tactile() throws -> Self {
+        try Self(identifier: "com.crissmoldovan.tactile", team: "75K3LTUM8A")
+    }
+
+    func authenticate(_ fd: Int32) throws -> (pid_t, Data) {
+        var token = audit_token_t()
+        let pid = TDPeer(fd, &token)
+        let bytes = withUnsafeBytes(of: token) { Data($0) }
+        var guest: SecCode?
+        let attributes = [kSecGuestAttributeAudit as String: bytes] as CFDictionary
+        guard pid > 0, SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess,
+              let guest, SecCodeCheckValidity(guest, [], requirement) == errSecSuccess else {
+            throw DirectEnd.invalid
+        }
+        return (pid, bytes)
+    }
+}
+
+package enum DirectMessage: Codable {
+    case request(DirectSurface)
+    case ready(DirectSource)
+    case frame(DirectFrame)
+    case heartbeat(TimeInterval)
+    case end(DirectEnd)
+}
+
+/// Four-byte network-order length, then a versioned JSON envelope.
+struct Wire {
+    struct Envelope: Codable {
+        let version: Int
+        let message: DirectMessage
+    }
+    static let maximum = 65_536
+    private var buffer = Data()
+
+    static func encode(_ message: DirectMessage) throws -> Data {
+        let payload = try JSONEncoder().encode(Envelope(version: 1, message: message))
+        guard payload.count <= maximum else { throw DirectEnd.invalid }
+        var size = UInt32(payload.count).bigEndian
+        return withUnsafeBytes(of: &size) { Data($0) } + payload
+    }
+
+    mutating func append(_ bytes: Data) throws -> [DirectMessage] {
+        buffer.append(bytes)
+        var messages = [DirectMessage]()
+        while buffer.count >= 4 {
+            let count = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+            guard (1...Self.maximum).contains(count) else { throw DirectEnd.invalid }
+            if buffer.count < count + 4 { break }
+            let payload = buffer.dropFirst(4).prefix(count)
+            let envelope = try JSONDecoder().decode(Envelope.self, from: payload)
+            guard envelope.version == 1 else { throw DirectEnd.invalid }
+            messages.append(envelope.message)
+            buffer.removeFirst(count + 4)
+        }
+        return messages
+    }
+}
+
+private enum Endpoint {
+    static func directory() throws -> String {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("tactile-direct-v1").path
+        if mkdir(path, 0o700) != 0 && errno != EEXIST { throw DirectEnd.transport }
+        var s = stat()
+        guard lstat(path, &s) == 0, s.st_uid == geteuid(),
+              s.st_mode & S_IFMT == S_IFDIR, s.st_mode & 0o077 == 0 else { throw DirectEnd.invalid }
+        return path
+    }
+}
+
+@MainActor
+package final class DirectListener {
+    private let read: DispatchSourceRead
+    private var stopped = false
+
+    package init(identity: AppIdentity, connected: @escaping @MainActor (DirectChannel) -> Void) throws {
+        let directory = try Endpoint.directory()
+        let path = directory + "/stream"
+        let lock = open(directory, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_DIRECTORY)
+        guard lock >= 0 else { throw DirectEnd.transport }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { close(lock); throw DirectEnd.busy }
+        let fd = TDOpen(path, 1)
+        guard fd >= 0 else { close(lock); throw DirectEnd.transport }
+        read = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        read.setCancelHandler {
+            TDUnlink(path, fd)
+            close(fd)
+            close(lock)
+        }
+        read.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.stopped else { return }
+                let socket = TDAccept(fd)
+                guard socket >= 0 else { return }
+                guard let channel = try? DirectChannel(fd: socket, identity: identity) else { return }
+                self.stop()
+                connected(channel)
+            }
+        }
+        read.resume()
+    }
+
+    package func stop() { stopped = true; read.cancel() }
+    deinit { read.cancel() }
+}
+
+/// All socket calls on the contact path are non-blocking. A short write
+/// terminates this connection instead of queuing stale movement or losing an edge.
+@MainActor
+package final class DirectChannel {
+    package let pid: pid_t
+    private let token: Data
+    private let fd: Int32
+    private let reader: DispatchSourceRead
+    private let timer: DispatchSourceTimer
+    private var wire = Wire()
+    private var stopped = false
+    private var lastBeat = ProcessInfo.processInfo.systemUptime
+    package var onMessage: ((DirectMessage) -> Void)?
+    package var onEnd: ((DirectEnd) -> Void)?
+    package var onTick: (() -> Void)?
+
+    static func connect() throws -> DirectChannel {
+        let fd = TDOpen(try Endpoint.directory() + "/stream", 0)
+        guard fd >= 0 else { throw DirectEnd.transport }
+        return try DirectChannel(fd: fd, identity: AppIdentity.tactile())
+    }
+
+    fileprivate init(fd: Int32, identity: AppIdentity) throws {
+        do { (pid, token) = try identity.authenticate(fd) }
+        catch { close(fd); throw error }
+        self.fd = fd
+        reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        timer = DispatchSource.makeTimerSource(queue: .main)
+        reader.setCancelHandler { close(fd) }
+        reader.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.readAvailable() } }
+        timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
+        timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.tick() } }
+        timer.resume()
+        reader.resume()
+    }
+
+    deinit { reader.cancel(); timer.cancel() }
+
+    private func samePeer() -> Bool {
+        var current = audit_token_t()
+        return TDPeer(fd, &current) == pid && withUnsafeBytes(of: current) { token.elementsEqual($0) }
+    }
+
+    package func send(_ message: DirectMessage) -> Bool {
+        guard !stopped, samePeer(), let data = try? Wire.encode(message) else { return false }
+        return data.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) == $0.count }
+    }
+
+    private func tick() {
+        guard !stopped else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastBeat <= 0.3 else { finish(.timeout); return }
+        onTick?()
+        if !send(.heartbeat(now)) { finish(.transport, notify: false) }
+    }
+
+    private func readAvailable() {
+        guard !stopped else { return }
+        var bytes = [UInt8](repeating: 0, count: 8192)
+        let count = Darwin.recv(fd, &bytes, bytes.count, 0)
+        if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
+        guard count > 0, samePeer() else { finish(.transport, notify: false); return }
+        do {
+            for message in try wire.append(Data(bytes.prefix(count))) {
+                if stopped { break }
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - lastBeat <= 0.3 else { finish(.timeout); break }
+                switch message {
+                case let .heartbeat(time):
+                    guard time <= now, now - time <= 0.3 else { finish(.timeout); return }
+                    lastBeat = now
+                case let .end(reason): finish(reason, notify: false)
+                default: onMessage?(message)
+                }
+            }
+        } catch { finish(.invalid) }
+    }
+
+    package func finish(_ reason: DirectEnd, notify: Bool = true) {
+        guard !stopped else { return }
+        if notify { _ = send(.end(reason)) }
+        stopped = true
+        reader.cancel()
+        timer.cancel()
+        let ended = onEnd
+        onEnd = nil
+        onMessage = nil
+        onTick = nil
+        ended?(reason)
+    }
+}

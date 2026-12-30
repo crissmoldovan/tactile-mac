@@ -1,0 +1,164 @@
+import XCTest
+import DirectSliderDemo
+@testable import TactileApp
+import TactileDirect
+import TactileGestures
+import TactileReading
+import TactileScreens
+
+@MainActor
+final class DirectRoutingTests: XCTestCase {
+    private final class Capture {
+        var frames: [DirectFrame] = []
+        var failures: [DirectEnd] = []
+        var blocked: DirectEnd?
+        var accepts = true
+    }
+
+    private func setupRoute(rejection: RejectionRules = .none)
+        -> (TouchPipeline, DirectRouter, RecordingOutputs, Capture) {
+        let outputs = RecordingOutputs()
+        let route = DirectRouter()
+        let capture = Capture()
+        let driving = DeskFixture.driving(on: DeskFixture.hdmi, diagonal: 23.8, rejection: rejection)
+        let pipeline = TouchPipeline(id: DeskFixture.ilitekID, driving: driving,
+                                     outputs: outputs, cancelOther: { _, _ in XCTFail() })
+        pipeline.direct = route
+        route.register(pipeline.id, source: DirectSource(touchscreen: UUID(), display: driving.displayID),
+                       check: { _ in capture.blocked },
+                       send: { capture.frames.append($0); return capture.accepts },
+                       end: { capture.failures.append($0) })
+        return (pipeline, route, outputs, capture)
+    }
+
+    func testLiveContactsBypassEveryPointerActionAndRenewIDs() throws {
+        let (p, _, out, c) = setupRoute()
+        let frames = [glassFrame(1, (4,0.2,0.3), (9,0.8,0.6)), glassFrame(1.01, (9,0.1,0.4), (4,0.9,0.7)),
+                      glassFrame(1.02, (9,0.1,0.4)), glassFrame(1.03, (4,0.1,0.4), (9,0.2,0.5)), glassFrame(1.04)]
+        frames.forEach { p.handle($0) }
+        XCTAssertEqual(c.frames.map(\.time), frames.map(\.time))
+        XCTAssertEqual(c.frames.map { $0.points.count }, [2,2,1,2,0])
+        guard c.frames.count == 5 else { return }
+        XCTAssertEqual(c.frames[0].points.first?.id, c.frames[1].points.last?.id)
+        XCTAssertNotEqual(c.frames[0].points.first?.id, c.frames[3].points.first?.id)
+        XCTAssertTrue(out.events.isEmpty)
+        XCTAssertNil(out.arbiter.owner)
+        XCTAssertTrue(out.record.warps.isEmpty)
+    }
+
+    func testFiftyCrossingsAndAlternatingLifts() throws {
+        let (p, _, out, c) = setupRoute()
+        var bank = SliderBank(count: 2)
+        var receiver: DirectReceiver?
+        var time: TimeInterval = 10
+        func apply(_ frame: ContactFrame) throws {
+            let before = c.frames.count
+            p.handle(frame)
+            XCTAssertEqual(c.frames.count, before + 1)
+            let message = try XCTUnwrap(c.frames.last)
+            if receiver == nil { receiver = DirectReceiver(source: message.source) }
+            let changes = try XCTUnwrap(receiver?.receive(message, now: frame.time))
+            bank.apply(changes) { $0.position }
+            time += 0.01
+        }
+        for i in 0..<50 {
+            try apply(glassFrame(time, (4,0.25,0.4), (7,0.75,0.5)))
+            let owners = bank.owners
+            XCTAssertEqual(owners.count, 2)
+            try apply(glassFrame(time, (7,0.25,0.75), (4,0.75,0.25)))
+            XCTAssertEqual(bank.owners, owners)
+            XCTAssertEqual(bank.levels, [0.75, 0.25])
+            let first = i.isMultiple(of: 2)
+            try apply(glassFrame(time, (first ? 4 : 7,0.5,0.5)))
+            XCTAssertEqual(bank.owners.count, 1)
+            XCTAssertEqual(bank.levels, first ? [0.5,0.25] : [0.75,0.5])
+            try apply(glassFrame(time))
+            XCTAssertTrue(bank.owners.isEmpty)
+        }
+        XCTAssertEqual(c.frames.count, 200)
+        XCTAssertTrue(c.failures.isEmpty)
+        XCTAssertTrue(out.events.isEmpty)
+        XCTAssertTrue(out.record.warps.isEmpty)
+        XCTAssertNil(out.arbiter.owner)
+    }
+
+    func testAdditionalFingersAndContestedTrack() throws {
+        let (p, _, out, c) = setupRoute()
+        p.handle(glassFrame(1, (0,0.125,0.5), (1,0.375,0.5), (2,0.625,0.5),
+                            (3,0.875,0.5), (4,0.125,0.25)))
+        p.handle(glassFrame(1.01, (4,0.625,0.75)))
+        let message = try XCTUnwrap(c.frames.first)
+        var receiver = DirectReceiver(source: message.source)
+        var bank = SliderBank(count: 4)
+        bank.apply(try receiver.receive(message, now: 1)) { $0.position }
+        XCTAssertEqual(bank.owners.count, 4)
+        bank.apply(try receiver.receive(XCTUnwrap(c.frames.last), now: 1.01)) { $0.position }
+        XCTAssertTrue(bank.owners.isEmpty)
+        XCTAssertEqual(bank.levels, Array(repeating: 0.5, count: 4))
+        XCTAssertTrue(out.events.isEmpty)
+    }
+
+    func testPalmAndBackpressureCancelWithoutSyntheticLift() {
+        for palm in [true,false] {
+            let (p, _, out, c) = setupRoute(rejection: RejectionRules(palm: true))
+            p.handle(glassFrame(1, (1,0.3,0.6)))
+            c.accepts = palm
+            p.handle(ContactFrame(time: 1.02, contacts: [
+                Contact(id: 1, position: CGPoint(x: 0.2, y: 0.3), isConfident: !palm)]))
+            p.handle(glassFrame(1.03, (2,0.6,0.6)))
+            p.handle(glassFrame(1.05))
+            XCTAssertEqual(c.failures, [palm ? .rejected : .transport])
+            XCTAssertFalse(c.frames.contains { $0.points.isEmpty })
+            XCTAssertTrue(out.events.isEmpty)
+        }
+    }
+
+    func testCoveredMidDragAndSilentDevice() {
+        for reason in [DirectEnd.covered, .timeout] {
+            let (p, _, out, c) = setupRoute()
+            p.handle(glassFrame(1, (1,0.3,0.6)))
+            if reason == .covered { c.blocked = .covered }
+            p.tick(at: reason == .covered ? 1.01 : 3)
+            p.handle(glassFrame(5, (2,0.6,0.6)))
+            p.handle(glassFrame(5.05))
+            XCTAssertEqual(c.failures, [reason])
+            XCTAssertTrue(out.events.isEmpty)
+        }
+    }
+
+    func testIneligibleWindowKeepsOrdinaryTapAndDoesNotLeakContacts() {
+        let (p, _, out, c) = setupRoute()
+        c.blocked = .focus
+        p.handle(glassFrame(1, (1,0.2,0.2)))
+        c.blocked = nil
+        p.handle(glassFrame(1.05))
+        XCTAssertEqual(out.count(.down), 1)
+        XCTAssertEqual(c.failures, [.focus])
+        XCTAssertTrue(c.frames.isEmpty)
+    }
+
+    func testCompetingReceiverIsRefused() {
+        let (p, route, _, c) = setupRoute()
+        var refused: DirectEnd?
+        route.register(p.id, source: DirectSource(touchscreen: UUID(), display: p.driving.displayID),
+                       check: { _ in nil }, send: { _ in XCTFail(); return false }, end: { refused = $0 })
+        p.handle(glassFrame(1, (1,0.2,0.2)))
+        XCTAssertEqual(refused, .busy)
+        XCTAssertEqual(c.frames.count, 1)
+    }
+
+    func testCancellationDrainsThroughAnActualLift() {
+        let (p, route, out, c) = setupRoute()
+        p.handle(glassFrame(1, (1,0.1,0.1)))
+        route.revoke(.focus)
+        p.handle(glassFrame(1.1, (1,0.2,0.2)))
+        p.tick(at: 3)
+        p.handle(glassFrame(6, (2,0.3,0.3)))
+        p.handle(glassFrame(6.1))
+        XCTAssertEqual(c.failures, [.focus])
+        XCTAssertTrue(out.events.isEmpty)
+        p.handle(glassFrame(7, (2,0.4,0.4)))
+        p.handle(glassFrame(7.1))
+        XCTAssertEqual(out.count(.down), 1)
+    }
+}

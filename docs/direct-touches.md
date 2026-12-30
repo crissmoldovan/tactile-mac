@@ -1,0 +1,85 @@
+About: Direct touches for native macOS applications
+
+# Direct touches, protocol 1
+
+An application may request the individual fingers on **one paired touchscreen** while its chosen window is active. The default is off. This is a private integration preview for macOS 14 and later. It does not inject system touch events. Neither the client nor the sample opens a digitizer, requests Input Monitoring or posts pointer events.
+
+## Operator contract
+
+1. Place an unobstructed app window entirely within the paired, unmirrored display. Enable multi-finger behaviour in Tactile. Use the touch interface with exclusive access. An unknown, mouse-only or ambiguous source cannot be granted. A newly connected device may need a touch and lift before the input source is known.
+2. In that touchscreen’s settings, under **Direct touches**, choose the receiving app. The grant applies to the selected app identity and current mapping and expires after one session. No app is authorised at launch.
+3. Bring the receiving window to the front and connect explicitly within one minute with all fingers up. Wait for the ready callback. If setup, the gesture tester or a desktop gesture is using that panel, finish it first.
+4. To return to desktop input, disconnect in the receiving app or use **Stop direct touches**. Lift all fingers. After an interruption, repeat the grant and connection. A finger already on the glass must never acquire a different surface.
+
+## Integrating
+
+Add the local Swift package in `Packages/TactileKit` and link only the `TactileDirect` product. Use a retained, main-actor `DirectClient` per receiving window. Bind it to a visible, unclipped, axis-aligned AppKit view. A native host embedding a web view must keep authentication and connection management on the native side.
+
+```swift
+import AppKit
+import TactileDirect
+
+@MainActor
+final class SurfaceInput {
+    private var owners: [UInt64: Int] = [:]
+    var update: (Int, CGFloat) -> Void = { _, _ in }
+    var hitTest: (CGPoint) -> Int? = { _ in nil }
+
+    private lazy var client: DirectClient = DirectClient(
+        onBatch: { [weak self] batch in self?.apply(batch) },
+        onStatus: { [weak self] status in
+            if case .ended = status { self?.owners.removeAll() }
+        })
+
+    func enable(in view: NSView) throws { try client.start(in: view) }
+    func disable() { client.stop() }
+
+    private func apply(_ batch: DirectBatch) {
+        for event in batch.events {
+            let id = event.point.id
+            switch event.phase {
+            case .lift, .cancel:
+                owners[id] = nil
+            case .down, .move:
+                guard let p = client.position(inView: event.point) else { continue }
+                if event.phase == .down, let control = hitTest(p),
+                   !owners.values.contains(control) {
+                    owners[id] = control
+                }
+                if let control = owners[id] { update(control, 1 - p.y) }
+            }
+        }
+    }
+}
+```
+
+* `start(in:)` can throw before a connection exists. Show **connecting** until `.ready(source)`. On `.ended(reason)`, invalidate any queued UI work, clear captures and return to ordinary interaction. Do not retry automatically. Call `stop()` before changing the layout, replacing controls or discarding the client.
+* Each batch is atomic. `source.session` identifies this registration and mapping. `source.touchscreen` is an opaque panel token scoped to this grant, never a serial number. `source.display` is the current Core Graphics display ID. Key asynchronous work by session and contact ID. Retire the entire session on disconnect.
+* `point.id` lasts from down to lift or cancellation. A hardware ID can be reused. A new lifetime always gets a new ID. Never derive identity from array order, nearest position or slider index.
+* `point.position` is calibrated, oriented and normalized to the paired display, top-left origin, in 0…1. `position(inView:)` converts it to the registered view's normalized space. Multiply by logical view size once. Invert y only for a bottom-left coordinate system. Never use a visually compensated circle position as input.
+* `batch.time` is the report time in seconds on the host uptime clock. A locally generated cancellation uses the time the loss was detected. It is not wall time. A batch emits lifts before new downs, then the current contacts. Moves include stationary contacts. A lift or cancel reports the last accepted position. A cancel must release captures without firing a release action.
+* Capture on down only. A miss or a second finger on an occupied track cannot acquire it later in that lifetime. Controls must process lifecycle events even when painting is throttled. Do not synthesize mouse events or install a global mouse filter. Keep ordinary single-pointer input available outside a direct group.
+
+## Routing and cancellation
+
+Tactile keeps the existing device reader, calibration, mapping, confidence, edge, palm and finger-limit rules. `TouchPipeline` offers the complete accepted set after filtering and before the pointer arbiter. The gesture engine, pointer keeper, output sender, circle prediction and frame recorder do not receive direct groups. Per-contact debug logging is skipped. There is no two-finger cap. If the panel reports neither width nor confidence, the corresponding palm checks cannot distinguish a palm. The existing whole-hand rule can reject five near-simultaneous landings.
+
+The route is chosen on the first report of a group. Starting elsewhere cannot switch the group to direct mode. Other panels and physical pointing devices keep their routes. Loss of focus, changed geometry, an overlapping window, a lost permission, a reader or mapping change, a newly rejected active finger or a broken stream terminates the session. The client also checks key-window state and geometry before each batch. Tactile consumes the rest of an interrupted group through a real empty report, even across a replacement pipeline for the same panel. If the lift report was lost, one extra touch and lift may be needed. No synthetic empty report is sent to the gesture engine to finish a direct group.
+
+## Local connection
+
+Both peers must be Developer ID signed. The client pins the official Tactile identity. Tactile validates the selected bundle, then pins its signing identifier and team. Both ends validate the connected process using the kernel audit token, effective user, audit session and Security framework code requirement. A client-supplied PID or bundle name conveys no authority. The server verifies the foreground PID, display, window number, layer, rectangle and unobstructed surface. Any overlap with the control surface can cancel the grant, including menus or sibling windows. Exclude system edges from the view. No blanket exception is made for window levels.
+
+Version 1 uses a user-private directory under the per-user temporary directory and a mode 0600 Unix stream socket. It supports unsandboxed, same-login apps sharing that directory. Sandboxed apps require a separately designed rendezvous. There is no TCP endpoint, app-group entitlement, shared password or unsigned fallback. The supported API is the Swift product. Other languages should bind a native adapter built against that product.
+
+The stream uses a four-byte big-endian size followed by at most 65,536 bytes of UTF-8 Codable JSON, version 1. The receiver requests a window and surface, then waits for a new session. Frames carry a strictly consecutive sequence beginning at 1, an immutable source, monotonic timestamp and the full set of points, including the empty set. Duplicate IDs, retired IDs, sequence gaps, stale sessions and malformed coordinates invalidate the stream. Reads are bounded and non-blocking. A short write ends the connection instead of buffering stale movements. Heartbeats run every 100 ms independently of contact reports. A 300 ms peer timeout, 100 ms maximum frame age and the pipeline's existing 1.5 s device silence limit protect different failure paths. These thresholds need attended validation. Transport loss triggers local cancellation even if a final message never reaches the peer.
+
+## Reference and remaining validation
+
+`Tools/direct-sliders` is the standalone AppKit entry point. Its four tracks use `DirectSliderDemo` and only change local values. The package includes an app bundle metadata template. Compile the target without launching it:
+
+```sh
+swift build --package-path Tools/direct-sliders --target DirectSliders
+```
+
+For a future attended trial, package the executable as `Contents/MacOS/DirectSliders` with the supplied `Contents/Info.plist` template and a distinct signing identifier. The executable alone cannot satisfy the signed-app admission check. Use an approved pair of signed applications on a supervised bench. Verify mutual authentication and denial of a different identity, first contact, 50 crossings alternating lift order, a third and fourth control, stationary touches, overlays, focus, sleep, cable loss, permission loss, crash recovery and the next ordinary tap. Check for duplicate OS input with a real mouse, trackpad and second panel. Measure report-to-receive and receive-to-paint separately, including tail latency and cancellation counts. Do not log touch coordinates or use live equipment.

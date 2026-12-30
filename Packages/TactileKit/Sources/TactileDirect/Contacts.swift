@@ -1,0 +1,104 @@
+import Foundation
+
+/// A measured point in the paired display, in top-left unit coordinates.
+public struct DirectPoint: Equatable, Codable, Sendable {
+    public let id: UInt64
+    public let position: CGPoint
+
+    package init(id: UInt64, position: CGPoint) {
+        self.id = id
+        self.position = position
+    }
+}
+
+public enum DirectEnd: String, Codable, Sendable, Error {
+    case stopped, focus, covered, geometry, device, rejected, timeout, transport, invalid, busy
+}
+
+public enum DirectPhase: Equatable, Sendable {
+    case down, move, lift, cancel(DirectEnd)
+}
+
+public struct DirectEvent: Equatable, Sendable {
+    public let point: DirectPoint
+    public let phase: DirectPhase
+}
+
+/// One connection is one immutable mapping. Neither identifier contains hardware details.
+public struct DirectSource: Codable, Equatable, Sendable {
+    public let session: UUID
+    public let touchscreen: UUID
+    public let display: UInt32
+
+    package init(session: UUID = UUID(), touchscreen: UUID, display: UInt32) {
+        self.session = session
+        self.touchscreen = touchscreen
+        self.display = display
+    }
+}
+
+/// One atomic change. Times are seconds on systemUptime's clock.
+public struct DirectBatch: Sendable {
+    public let source: DirectSource
+    public let time: TimeInterval
+    public let events: [DirectEvent]
+}
+
+package struct DirectFrame: Codable, Equatable, Sendable {
+    package let source: DirectSource
+    package let number: UInt64
+    package let time: TimeInterval
+    package let points: [DirectPoint]
+
+    package init(source: DirectSource, number: UInt64, time: TimeInterval, points: [DirectPoint]) {
+        self.source = source
+        self.number = number
+        self.time = time
+        self.points = points
+    }
+}
+
+/// New IDs increase within a session. A high-water mark detects reuse without
+/// accumulating an unbounded history of retired contacts.
+package struct DirectReceiver {
+    package let source: DirectSource
+    private var active: [DirectPoint] = []
+    private var highWater: UInt64 = 0
+    private var lastTime: TimeInterval = 0
+    private var sequence: UInt64 = 0
+    private var ended = false
+
+    package init(source: DirectSource) { self.source = source }
+
+    package mutating func receive(_ frame: DirectFrame, now: TimeInterval) throws -> DirectBatch {
+        guard !ended, frame.source == source, sequence < .max, frame.number == sequence + 1,
+              frame.time.isFinite, frame.time >= lastTime, frame.time <= now else { throw DirectEnd.invalid }
+        guard now - frame.time <= 0.1 else { throw DirectEnd.timeout }
+        let ids = Set(frame.points.map(\.id))
+        guard ids.count == frame.points.count else { throw DirectEnd.invalid }
+        let previous = Set(active.map(\.id))
+        var changes = active.filter { !ids.contains($0.id) }.map { DirectEvent(point: $0, phase: .lift) }
+        var maximum = highWater
+        for point in frame.points {
+            let isNew = !previous.contains(point.id)
+            guard !isNew || point.id > highWater,
+                  (0...1).contains(point.position.x), (0...1).contains(point.position.y) else {
+                throw DirectEnd.invalid
+            }
+            maximum = max(maximum, point.id)
+            changes.append(DirectEvent(point: point, phase: isNew ? .down : .move))
+        }
+        active = frame.points
+        sequence = frame.number
+        lastTime = frame.time
+        highWater = maximum
+        return DirectBatch(source: source, time: frame.time, events: changes)
+    }
+
+    package mutating func cancel(_ reason: DirectEnd, now: TimeInterval) -> DirectBatch {
+        ended = true
+        defer { active.removeAll() }
+        return DirectBatch(source: source, time: now,
+                           events: active.map { DirectEvent(point: $0, phase: .cancel(reason)) })
+    }
+}

@@ -52,6 +52,9 @@ struct TouchscreenPane: View {
                     }
                 }
                 BehaviourSection(touchscreen: touchscreen, setUp: snapshot.setUp, perform: perform)
+                if DirectAccess.shared.model != nil {
+                    DirectAccessSection(touchscreen: touchscreen)
+                }
                 GesturesSection(touchscreen: touchscreen, warnings: snapshot.warnings, perform: perform)
                 GestureTesterSection(touchscreen: touchscreen, snapshot: snapshot, perform: perform)
                 AccidentalTouchesSection(touchscreen: touchscreen, perform: perform)

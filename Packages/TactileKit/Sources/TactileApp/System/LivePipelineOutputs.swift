@@ -90,6 +90,10 @@ public final class LivePipelineOutputs: PipelineOutputs {
         overlays[displayID]?.clear()
     }
 
+    func closeDirectOverlay(on display: UInt32) {
+        overlays.removeValue(forKey: display)?.close()
+    }
+
     /// Takes down every overlay, for quitting.
     public func closeEveryOverlay() {
         for overlay in overlays.values { overlay.close() }

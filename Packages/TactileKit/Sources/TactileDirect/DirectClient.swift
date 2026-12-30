@@ -1,0 +1,153 @@
+import AppKit
+
+/// All rectangles are in Quartz desktop points (top left), never backing pixels.
+package struct DirectSurface: Codable, Equatable, Sendable {
+    package let window: UInt32
+    package let display: UInt32
+    package let screen: CGRect
+    package let bounds: CGRect
+    package let region: CGRect
+    package let scale: CGFloat
+
+    package init(window: UInt32, display: UInt32, screen: CGRect, bounds: CGRect,
+                 region: CGRect, scale: CGFloat) {
+        self.window = window
+        self.display = display
+        self.screen = screen
+        self.bounds = bounds
+        self.region = region
+        self.scale = scale
+    }
+
+    package var valid: Bool {
+        window > 0 && display > 0 && scale.isFinite && scale > 0
+            && [screen, bounds, region].allSatisfy {
+                !$0.isNull && !$0.isInfinite && $0.size.width > 0 && $0.size.height > 0
+                    && $0.minX.isFinite && $0.minY.isFinite && $0.maxX.isFinite && $0.maxY.isFinite
+            } && screen.contains(bounds) && bounds.contains(region)
+    }
+
+    package func relative(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: (screen.minX + point.x * screen.width - region.minX) / region.width,
+                y: (screen.minY + point.y * screen.height - region.minY) / region.height)
+    }
+
+    @MainActor static func read(_ view: NSView) throws -> Self {
+        guard let w = view.window, NSApp.isActive, w.isKeyWindow, w.isVisible, !w.isMiniaturized,
+              w.attachedSheet == nil, w.occlusionState.contains(.visible),
+              !view.isHiddenOrHasHiddenAncestor, view.visibleRect == view.bounds,
+              let id = w.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let number = UInt32(exactly: w.windowNumber) else { throw DirectEnd.focus }
+        let top = CGDisplayBounds(CGMainDisplayID()).maxY
+        func quartz(_ r: CGRect) -> CGRect {
+            CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height)
+        }
+        let result = Self(window: number, display: id.uint32Value, screen: CGDisplayBounds(id.uint32Value),
+                          bounds: quartz(w.frame), region: quartz(w.convertToScreen(view.convert(view.bounds, to: nil))),
+                          scale: w.backingScaleFactor)
+        guard result.valid else { throw DirectEnd.geometry }
+        return result
+    }
+}
+
+public enum DirectStatus: Equatable, Sendable {
+    case connecting
+    case ready(DirectSource)
+    case ended(DirectEnd)
+}
+
+/// Retain one per receiving window. Start only from an explicit app action.
+/// Stop before replacing controls, changing modes or dismissing the surface.
+@MainActor
+public final class DirectClient {
+    private weak var view: NSView?
+    private var surface: DirectSurface?
+    private var receiver: DirectReceiver?
+    private var channel: DirectChannel?
+    private var observations: [NSObjectProtocol] = []
+    private let batch: (DirectBatch) -> Void
+    private let status: (DirectStatus) -> Void
+
+    public init(onBatch: @escaping (DirectBatch) -> Void, onStatus: @escaping (DirectStatus) -> Void) {
+        batch = onBatch
+        status = onStatus
+    }
+
+    public func start(in view: NSView) throws {
+        guard channel == nil else { throw DirectEnd.busy }
+        let registration = try DirectSurface.read(view)
+        let link = try DirectChannel.connect()
+        self.view = view
+        surface = registration
+        channel = link
+        link.onEnd = { [weak self] reason in self?.ended(reason) }
+        link.onMessage = { [weak self] message in self?.receive(message) }
+        link.onTick = { [weak self] in self?.validate() }
+        let center = NotificationCenter.default
+        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
+                     NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                     NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification] {
+            observations.append(center.addObserver(forName: name, object: view.window, queue: .main) { [weak link] _ in
+                MainActor.assumeIsolated { link?.finish(.focus) }
+            })
+        }
+        for name in [NSApplication.didResignActiveNotification, NSApplication.didChangeScreenParametersNotification] {
+            observations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak link] _ in
+                MainActor.assumeIsolated { link?.finish(.focus) }
+            })
+        }
+        guard link.send(.request(registration)) else {
+            link.finish(.transport, notify: false)
+            throw DirectEnd.transport
+        }
+        status(.connecting)
+    }
+
+    /// Convert a batch point to the registered view's 0...1 top-left space.
+    public func position(inView point: DirectPoint) -> CGPoint? { surface?.relative(point.position) }
+
+    public func stop() { channel?.finish(.stopped) }
+
+    deinit {
+        for token in observations { NotificationCenter.default.removeObserver(token) }
+    }
+
+    @discardableResult
+    private func validate() -> Bool {
+        guard let view, let surface, let current = try? DirectSurface.read(view) else {
+            channel?.finish(.focus)
+            return false
+        }
+        guard current == surface else { channel?.finish(.geometry); return false }
+        return true
+    }
+
+    private func receive(_ message: DirectMessage) {
+        guard let channel, let surface, validate() else { return }
+        switch message {
+        case .ready(let source) where receiver == nil && source.display == surface.display:
+            receiver = DirectReceiver(source: source)
+            status(.ready(source))
+        case .frame(let frame):
+            do {
+                guard let changes = try receiver?.receive(frame, now: ProcessInfo.processInfo.systemUptime)
+                else { throw DirectEnd.invalid }
+                batch(changes)
+            } catch { channel.finish(error as? DirectEnd ?? .invalid) }
+        default: channel.finish(.invalid)
+        }
+    }
+
+    private func ended(_ reason: DirectEnd) {
+        for token in observations { NotificationCenter.default.removeObserver(token) }
+        observations.removeAll()
+        if let changes = receiver?.cancel(reason, now: ProcessInfo.processInfo.systemUptime), !changes.events.isEmpty {
+            batch(changes)
+        }
+        receiver = nil
+        channel = nil
+        surface = nil
+        view = nil
+        status(.ended(reason))
+    }
+}

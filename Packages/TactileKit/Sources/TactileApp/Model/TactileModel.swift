@@ -73,6 +73,7 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
     /// `snapshot` without the gesture tester's feed, set with it when that differs (`AppModel`).
     public private(set) var steadySnapshot: AppSnapshot
 
+    @ObservationIgnored let direct = DirectRouter()
     private let source: TouchscreenSource
     private let displays: DisplaySource
     private let conditions: SystemConditions
@@ -372,6 +373,7 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
         guard let index = inputs.connected.firstIndex(where: { $0.handle == handle }) else { return }
         let before = inputs.connected[index]
         guard before != touchscreen else { return }
+        if let id = inputs.records[handle] { direct.revoke(id, .device) }
         inputs.connected[index] = touchscreen
         noteTakenStatus(of: touchscreen)
         if before.status != touchscreen.status {
@@ -425,6 +427,10 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
             lastFrames[handle] = frame
         }
         lastFrameTimes[handle] = frame.time
+        // A setup flow or a held device may see the real lift while no
+        // driving pipeline exists. Never treat release or teardown as a lift.
+        if pipelines[handle] == nil, let id = inputs.records[handle],
+           direct.drain(id, clear: frame.contacts.isEmpty) { return }
         if setUpMode != nil {
             feedSetUpMode(frame, from: handle)
             return
@@ -434,13 +440,35 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
             return
         }
         guard let pipeline = pipelines[handle] else { return }
-        if inputs.settings.debugLogging {
+        if inputs.settings.debugLogging && !direct.suppressesLogging(pipeline.id) {
             let contacts = frame.contacts.map { "\($0.id)@(\(Self.short($0.position.x)), \(Self.short($0.position.y)))" }
             ModelLog.model.debug("\(handle.description, privacy: .public) frame \(frame.time, privacy: .public): \(contacts.joined(separator: " "), privacy: .public)")
         }
         pipeline.handle(frame)
         publishGestureTesterIfDue(at: frame.time)
         updateTicking()
+    }
+
+    func clearDirectOverlay(on display: UInt32) {
+        (outputs as? LivePipelineOutputs)?.closeDirectOverlay(on: display)
+    }
+
+    /// One unambiguous, exclusively held panel, in its current mapping.
+    func directPipeline(for id: TouchscreenID) -> TouchPipeline? {
+        guard !hasShutDown, inputs.hasAccessibilityAccess, inputs.isSessionActive, !inputs.isAsleep,
+              inputs.lastKnownDisplays == nil, setUpMode == nil,
+              gestureTester?.touchscreen != id,
+              let item = resolved.values.first(where: { $0.id == id }),
+              setUp?.handle != item.handle, let device = inputs.connected.first(where: { $0.handle == item.handle }),
+              device.status.state == .taken, device.status.touchOrigin == .touchInterface,
+              device.status.exclusive == .held, device.maxContacts > 1,
+              let pipeline = pipelines[item.handle], pipeline.id == id,
+              pipeline.driving.options.fingerLimit != 1, pipeline.driving.mapping.content == nil,
+              pipeline.driving.mapping.display.mirrors == nil,
+              !inputs.displays.contains(where: { $0.mirrors == pipeline.driving.displayID }),
+              pipelines.values.filter({ $0.driving.displayID == pipeline.driving.displayID }).count == 1
+        else { return nil }
+        return pipeline
     }
 
     // MARK: - For tests
@@ -468,6 +496,7 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
     /// Its touch goes on, and its end is then handled with nothing.
     private func displaysChanged() {
         guard !hasShutDown else { return }
+        direct.revoke(.geometry)
         outputs.dockSwipes.closeIfOpen()
         readDisplays()
         resolveAndApply()
@@ -709,6 +738,7 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
                     id: touchscreen.id, driving: driving, outputs: outputs,
                     cancelOther: { [weak self] other, time in self?.takeOver(from: other, at: time) },
                     fingersAlreadyDown: hasFingersDown(touchscreen.handle, at: time))
+                pipelines[touchscreen.handle]?.direct = direct
                 recordingHandles.remove(touchscreen.handle)
             }
         }
