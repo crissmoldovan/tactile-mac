@@ -41,7 +41,7 @@ package struct AppIdentity {
             throw DirectEnd.invalid
         }
         try self.init(identifier: identifier, team: team)
-        let strict = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate)
+        let strict = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
         guard SecStaticCodeCheckValidity(code, strict, requirement) == errSecSuccess else {
             throw DirectEnd.invalid
         }
