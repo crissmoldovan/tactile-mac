@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A measured point in the paired display, in top-left unit coordinates.
