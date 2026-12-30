@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import UniformTypeIdentifiers
 import Observation
+import os
 import TactileDirect
 import TactileScreens
 
@@ -44,6 +45,7 @@ final class DirectAccess {
             }
             selected = id
             app = identity.identifier + " (" + identity.team + ")"
+            directLog.notice("Grant issued, one minute to register")
             message = "Waiting for the app. Start direct touches in its active window within one minute."
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated { self?.stop(.timeout) }
@@ -51,6 +53,8 @@ final class DirectAccess {
             expiry = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
         } catch {
+            let reason = error as? DirectEnd ?? .invalid
+            directLog.error("Grant failed: \(reason.rawValue, privacy: .public)")
             message = "Could not enable direct touches. Choose a Developer ID signed app and check the display."
         }
     }
@@ -97,6 +101,7 @@ final class DirectAccess {
             guard channel.send(.ready(source)) else { channel.finish(.transport); return }
             self.expiry?.cancel()
             self.expiry = nil
+            directLog.notice("Service session open")
             self.message = "Direct touches active"
         }
     }
@@ -108,7 +113,7 @@ final class DirectAccess {
         expiry = nil
         if let observation { NSWorkspace.shared.notificationCenter.removeObserver(observation) }
         observation = nil
-        listener?.stop()
+        listener?.stop(reason: reason)
         listener = nil
         model?.direct.revoke(id, reason)
         link?.finish(reason)

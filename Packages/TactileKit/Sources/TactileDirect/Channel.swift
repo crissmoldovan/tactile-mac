@@ -2,6 +2,10 @@ import Darwin
 import DirectPeer
 import Foundation
 import Security
+import os
+
+// Lifecycle stages only. Never log contacts, app identities, paths or audit tokens.
+package let directLog = Logger(subsystem: "TactileDirect", category: "connection")
 
 /// Untrusted input never supplies a code requirement. Only identifiers extracted
 /// from the selected, validated application are used to build the peer pin.
@@ -57,10 +61,22 @@ package struct AppIdentity {
         let bytes = withUnsafeBytes(of: token) { Data($0) }
         var guest: SecCode?
         let attributes = [kSecGuestAttributeAudit as String: bytes] as CFDictionary
-        guard pid > 0, SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess,
-              let guest, SecCodeCheckValidity(guest, [], requirement) == errSecSuccess else {
+        guard pid > 0 else {
+            directLog.error("Peer refused: missing audit identity or different login")
             throw DirectEnd.invalid
         }
+        directLog.notice("Peer identity read")
+        let lookup = SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest)
+        guard lookup == errSecSuccess, let guest else {
+            directLog.error("Peer refused: code lookup status \(lookup, privacy: .public)")
+            throw DirectEnd.invalid
+        }
+        let status = SecCodeCheckValidity(guest, [], requirement)
+        guard status == errSecSuccess else {
+            directLog.error("Peer refused: signing requirement status \(status, privacy: .public)")
+            throw DirectEnd.invalid
+        }
+        directLog.notice("Peer identity accepted")
         return (pid, bytes)
     }
 }
@@ -109,10 +125,16 @@ struct Wire {
 private enum Endpoint {
     static func directory() throws -> String {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("tactile-direct-v1").path
-        if mkdir(path, 0o700) != 0 && errno != EEXIST { throw DirectEnd.transport }
+        if mkdir(path, 0o700) != 0 && errno != EEXIST {
+            directLog.error("Local socket directory unavailable")
+            throw DirectEnd.transport
+        }
         var s = stat()
         guard lstat(path, &s) == 0, s.st_uid == geteuid(),
-              s.st_mode & S_IFMT == S_IFDIR, s.st_mode & 0o077 == 0 else { throw DirectEnd.invalid }
+              s.st_mode & S_IFMT == S_IFDIR, s.st_mode & 0o077 == 0 else {
+            directLog.error("Local socket directory refused: type, owner or permissions")
+            throw DirectEnd.invalid
+        }
         return path
     }
 }
@@ -140,16 +162,29 @@ package final class DirectListener {
             MainActor.assumeIsolated {
                 guard let self, !self.stopped else { return }
                 let socket = TDAccept(fd)
-                guard socket >= 0 else { return }
-                guard let channel = try? DirectChannel(fd: socket, identity: identity) else { return }
+                guard socket >= 0 else {
+                    directLog.error("Listener could not accept a connection")
+                    return
+                }
+                directLog.notice("Listener accepted connection")
+                guard let channel = try? DirectChannel(fd: socket, identity: identity) else {
+                    directLog.notice("Listener still waiting after refusal")
+                    return
+                }
                 self.stop()
                 connected(channel)
             }
         }
         read.resume()
+        directLog.notice("Listening for the selected app")
     }
 
-    package func stop() { stopped = true; read.cancel() }
+    package func stop(reason: DirectEnd? = nil) {
+        guard !stopped else { return }
+        stopped = true
+        read.cancel()
+        directLog.notice("Listener closed: \(reason?.rawValue ?? "connected", privacy: .public)")
+    }
     deinit { read.cancel() }
 }
 
@@ -170,9 +205,16 @@ package final class DirectChannel {
     package var onTick: (() -> Void)?
 
     static func connect() throws -> DirectChannel {
-        let fd = TDOpen(try Endpoint.directory() + "/stream", 0)
-        guard fd >= 0 else { throw DirectEnd.transport }
-        return try DirectChannel(fd: fd, identity: AppIdentity.tactile())
+        let identity = try AppIdentity.tactile()
+        let path = try Endpoint.directory() + "/stream"
+        let fd = TDOpen(path, 0)
+        guard fd >= 0 else {
+            let code = errno
+            directLog.error("Client could not connect to listener: errno \(code, privacy: .public)")
+            throw DirectEnd.transport
+        }
+        directLog.notice("Client socket connected")
+        return try DirectChannel(fd: fd, identity: identity)
     }
 
     fileprivate init(fd: Int32, identity: AppIdentity) throws {
@@ -233,6 +275,7 @@ package final class DirectChannel {
 
     package func finish(_ reason: DirectEnd, notify: Bool = true) {
         guard !stopped else { return }
+        directLog.notice("Channel closing: \(reason.rawValue, privacy: .public)")
         if notify { _ = send(.end(reason)) }
         stopped = true
         reader.cancel()

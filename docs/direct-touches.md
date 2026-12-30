@@ -11,6 +11,20 @@ An application may request the individual fingers on **one paired touchscreen** 
 3. Bring the receiving window to the front and connect explicitly within one minute with all fingers up. Wait for the ready callback. If setup, the gesture tester or a desktop gesture is using that panel, finish it first.
 4. To return to desktop input, disconnect in the receiving app or use **Stop direct touches**. Lift all fingers. After an interruption, repeat the grant and connection. A finger already on the glass must never acquire a different surface.
 
+## If Connect does not start a session
+
+The minute starts when Tactile grants access. **Waiting for the app** means the local listener is open. It does not confirm that an app has connected. A button click in the receiver has to reach its action handler, pass the local window checks and open the socket before either process can verify the other. The listener remains available if an incoming peer fails verification. Once a verified client connects, the listener closes and only that connection can finish registration.
+
+In the slider sample, bring the window to the front for a focus failure and keep its entire frame inside the paired display for a geometry failure. For a transport failure, check that the grant is still open. For an identity failure, verify that both apps are the intended signed builds. Granting the receiver Accessibility or Input Monitoring is unnecessary.
+
+In Console, filter by subsystem `TactileDirect` and category `connection`. Check the last stage on each side.
+
+1. The service starts listening and issues the grant. The sample records the Connect action and validates its control surface.
+2. The client connects and the service accepts. Both sides check the kernel identity and signing requirement. A refusal records the failing stage and, where available, a numeric system error.
+3. The client sends its registration. Only after the service accepts the window and mapping do both sides report an open session. Closing the listener after authentication is normal.
+
+These diagnostics omit contact data, window titles, identifiers and audit tokens. A synthetic exchange between signed processes checks the transport and framing. It cannot verify button delivery, window eligibility or physical touch routing.
+
 ## Integrating
 
 Add the local Swift package in `Packages/TactileKit` and link only the `TactileDirect` product. Use a retained, main-actor `DirectClient` per receiving window. Bind it to a visible, unclipped, axis-aligned AppKit view. A native host embedding a web view must keep authentication and connection management on the native side.

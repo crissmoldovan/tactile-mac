@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// All rectangles are in Quartz desktop points (top left), never backing pixels.
 package struct DirectSurface: Codable, Equatable, Sendable {
@@ -34,10 +35,19 @@ package struct DirectSurface: Codable, Equatable, Sendable {
 
     @MainActor static func read(_ view: NSView) throws -> Self {
         guard let w = view.window, NSApp.isActive, w.isKeyWindow, w.isVisible, !w.isMiniaturized,
-              w.attachedSheet == nil, w.occlusionState.contains(.visible),
-              !view.isHiddenOrHasHiddenAncestor, view.visibleRect == view.bounds,
-              let id = w.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-              let number = UInt32(exactly: w.windowNumber) else { throw DirectEnd.focus }
+              w.attachedSheet == nil, w.occlusionState.contains(.visible) else {
+            directLog.error("Window refused: inactive, hidden or covered")
+            throw DirectEnd.focus
+        }
+        guard !view.isHiddenOrHasHiddenAncestor, view.visibleRect == view.bounds else {
+            directLog.error("Surface refused: hidden or clipped")
+            throw DirectEnd.focus
+        }
+        guard let id = w.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let number = UInt32(exactly: w.windowNumber) else {
+            directLog.error("Window refused: missing screen or window number")
+            throw DirectEnd.geometry
+        }
         let top = CGDisplayBounds(CGMainDisplayID()).maxY
         func quartz(_ r: CGRect) -> CGRect {
             CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height)
@@ -76,6 +86,7 @@ public final class DirectClient {
     public func start(in view: NSView) throws {
         guard channel == nil else { throw DirectEnd.busy }
         let registration = try DirectSurface.read(view)
+        directLog.notice("Client window and surface validated")
         let link = try DirectChannel.connect()
         self.view = view
         surface = registration
@@ -100,6 +111,7 @@ public final class DirectClient {
             link.finish(.transport, notify: false)
             throw DirectEnd.transport
         }
+        directLog.notice("Client registration sent")
         status(.connecting)
     }
 
@@ -127,6 +139,7 @@ public final class DirectClient {
         switch message {
         case .ready(let source) where receiver == nil && source.display == surface.display:
             receiver = DirectReceiver(source: source)
+            directLog.notice("Client session open")
             status(.ready(source))
         case .frame(let frame):
             do {

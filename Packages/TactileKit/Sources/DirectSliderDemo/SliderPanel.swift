@@ -1,5 +1,6 @@
 import AppKit
 import TactileDirect
+import os
 
 /// A local instrument panel. No hardware, network or system event APIs.
 @MainActor
@@ -59,10 +60,30 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    static func connectionHint(_ reason: DirectEnd) -> String {
+        switch reason {
+        case .focus: "Bring the full slider window to the front."
+        case .geometry: "Move this window fully onto the paired display."
+        case .transport: "Check the one-minute grant in Tactile."
+        case .invalid: "Couldn’t verify the local Tactile connection."
+        case .busy: "Already connected. Stop before reconnecting."
+        case .covered: "Move overlapping windows away from the sliders."
+        case .device: "Check the touchscreen in Tactile."
+        case .timeout: "Connection expired. Choose this app again."
+        case .rejected: "Lift all fingers and check the touch settings."
+        case .stopped: "Stopped. Lift all fingers."
+        }
+    }
+
     @objc private func connect() {
         if toggle.title == "Stop" { client.stop(); return }
+        directLog.notice("Connect action received")
         do { try client.start(in: tracks) }
-        catch { label.stringValue = "Unavailable • Check the app grant, display and window" }
+        catch {
+            let reason = error as? DirectEnd ?? .invalid
+            directLog.error("Connect failed: \(reason.rawValue, privacy: .public)")
+            label.stringValue = Self.connectionHint(reason)
+        }
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

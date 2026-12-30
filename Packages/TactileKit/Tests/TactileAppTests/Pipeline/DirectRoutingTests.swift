@@ -1,6 +1,6 @@
 import CoreGraphics
 import XCTest
-import DirectSliderDemo
+@testable import DirectSliderDemo
 @testable import TactileApp
 import TactileDirect
 import TactileGestures
@@ -9,6 +9,17 @@ import TactileScreens
 
 @MainActor
 final class DirectRoutingTests: XCTestCase {
+    func testConnectDistinguishesLocalFailuresWithoutOpeningAWindow() {
+        let failures: [DirectEnd] = [.focus, .geometry, .transport, .invalid, .busy]
+        let hints = failures.map { SliderPanel.connectionHint($0) }
+        XCTAssertEqual(Set(hints).count, failures.count)
+        XCTAssertTrue(hints[0].contains("front"))
+        XCTAssertTrue(hints[1].contains("display"))
+        XCTAssertTrue(hints[2].contains("grant"))
+        XCTAssertTrue(hints[3].contains("verify"))
+        XCTAssertTrue(hints[4].contains("connected"))
+    }
+
     private final class Capture {
         var frames: [DirectFrame] = []
         var failures: [DirectEnd] = []
