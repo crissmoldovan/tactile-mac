@@ -98,6 +98,22 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertTrue(out.events.isEmpty)
     }
 
+    func testRestingPalmBeforeFirstFingerDoesNotStartDesktopInput() {
+        let (p, _, out, c) = setupRoute(rejection: RejectionRules(palm: true))
+        let palm = Contact(id: 1, position: CGPoint(x: 0.1, y: 0.2), isConfident: false)
+        let finger = Contact(id: 2, position: CGPoint(x: 0.6, y: 0.4), isConfident: true)
+        p.handle(ContactFrame(time: 1, contacts: [palm]))
+        p.handle(ContactFrame(time: 1.01, contacts: [palm, finger]))
+        p.handle(ContactFrame(time: 1.02, contacts: [palm]))
+        p.handle(glassFrame(1.03))
+        XCTAssertEqual(c.frames.flatMap(\.points).map(\.id), [1])
+        XCTAssertEqual(c.frames.first?.time, 1.01)
+        XCTAssertTrue(c.failures.isEmpty)
+        XCTAssertTrue(out.events.isEmpty)
+        XCTAssertTrue(out.record.warps.isEmpty)
+        XCTAssertNil(out.arbiter.owner)
+    }
+
     func testPalmAndBackpressureCancelWithoutSyntheticLift() {
         for palm in [true,false] {
             let (p, _, out, c) = setupRoute(rejection: RejectionRules(palm: true))

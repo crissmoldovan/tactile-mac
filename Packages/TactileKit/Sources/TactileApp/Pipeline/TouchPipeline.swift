@@ -212,7 +212,9 @@ public final class TouchPipeline {
 
     public func handle(_ frame: ContactFrame) {
         guard !hasStopped else { return }
-        let first = !fingersOnGlass
+        // A resting palm or rejected edge by itself has not started an
+        // interaction. Choose the route when a finger first counts.
+        let first = !fingersOnGlass || (direct?.target == id && lastContactIDs.isSubset(of: filter.refused))
         fingersOnGlass = !frame.contacts.isEmpty
         // Options that waited for the glass to clear apply once this frame, the lift, is done.
         defer { if optionsWaitForClearGlass, !fingersOnGlass, !hasStopped { applyOptions() } }
