@@ -33,15 +33,23 @@ package struct DirectSurface: Codable, Equatable, Sendable {
                 y: (screen.minY + point.y * screen.height - region.minY) / region.height)
     }
 
+    @MainActor package static func fullyVisible(_ view: NSView) -> Bool {
+        // A non-clipping view can have a visibleRect larger than its own bounds.
+        // Register only the control bounds, requiring every point to be visible.
+        let bounds = view.bounds
+        return !bounds.isEmpty && !bounds.isInfinite && !view.isHiddenOrHasHiddenAncestor
+            && view.visibleRect.contains(bounds)
+    }
+
     @MainActor static func read(_ view: NSView) throws -> Self {
         guard let w = view.window, NSApp.isActive, w.isKeyWindow, w.isVisible, !w.isMiniaturized,
               w.attachedSheet == nil, w.occlusionState.contains(.visible) else {
             directLog.error("Window refused: inactive, hidden or covered")
             throw DirectEnd.focus
         }
-        guard !view.isHiddenOrHasHiddenAncestor, view.visibleRect == view.bounds else {
-            directLog.error("Surface refused: hidden or clipped")
-            throw DirectEnd.focus
+        guard fullyVisible(view) else {
+            directLog.error("Surface refused: hidden, empty or clipped")
+            throw DirectEnd.covered
         }
         guard let id = w.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let number = UInt32(exactly: w.windowNumber) else {

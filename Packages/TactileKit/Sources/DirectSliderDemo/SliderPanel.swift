@@ -37,6 +37,14 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         directLog.notice("Slider app started")
+        _ = prepareSliderLayout()
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        directLog.notice("Slider window shown: \(self.window.isVisible, privacy: .public), key: \(self.window.isKeyWindow, privacy: .public)")
+    }
+
+    func prepareSliderLayout() -> NSView {
         window.title = "Independent sliders"
         window.isReleasedWhenClosed = false
         window.contentMinSize = CGSize(width: 520, height: 360)
@@ -57,10 +65,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
             tracks.topAnchor.constraint(equalTo: toggle.bottomAnchor, constant: 18),
             tracks.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24)
         ])
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-        directLog.notice("Slider window shown: \(self.window.isVisible, privacy: .public), key: \(self.window.isKeyWindow, privacy: .public)")
+        return tracks
     }
 
     static func connectionHint(_ reason: DirectEnd) -> String {
@@ -70,7 +75,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         case .transport: "Check the one-minute grant in Tactile."
         case .invalid: "Couldn’t verify the local Tactile connection."
         case .busy: "Already connected. Stop before reconnecting."
-        case .covered: "Move overlapping windows away from the sliders."
+        case .covered: "Make the entire slider area visible."
         case .device: "Check the touchscreen in Tactile."
         case .timeout: "Connection expired. Choose this app again."
         case .rejected: "Lift all fingers and check the touch settings."

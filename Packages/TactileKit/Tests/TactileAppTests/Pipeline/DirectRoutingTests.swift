@@ -10,6 +10,49 @@ import TactileScreens
 
 @MainActor
 final class DirectRoutingTests: XCTestCase {
+    func testSliderSurfaceIsFullyVisibleInUnpresentedLayout() throws {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        let surface = panel.prepareSliderLayout()
+        let window = try XCTUnwrap(surface.window)
+        defer { window.close() }
+        XCTAssertFalse(window.isVisible)
+        for size in [CGSize(width: 760, height: 480), CGSize(width: 520, height: 360)] {
+            window.setContentSize(size)
+            window.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertFalse(surface.bounds.isEmpty)
+            XCTAssertFalse(surface.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(surface.visibleRect.contains(surface.bounds))
+            XCTAssertTrue(DirectSurface.fullyVisible(surface),
+                          "visible: \(surface.visibleRect), bounds: \(surface.bounds)")
+            XCTAssertFalse(window.isVisible)
+        }
+    }
+
+    func testSurfaceAcceptsFullCoverageButRejectsRealClippingAndHiddenViews() {
+        let parent = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        parent.clipsToBounds = true
+        let child = NSView(frame: CGRect(x: 30, y: 10, width: 200, height: 100))
+        parent.addSubview(child)
+        child.clipsToBounds = false
+        XCTAssertTrue(DirectSurface.fullyVisible(child),
+                      "visible: \(child.visibleRect), bounds: \(child.bounds)")
+        child.clipsToBounds = true
+        XCTAssertTrue(DirectSurface.fullyVisible(child))
+        child.clipsToBounds = false
+        child.setFrameOrigin(CGPoint(x: -1, y: 10))
+        XCTAssertFalse(DirectSurface.fullyVisible(child))
+        child.setFrameOrigin(CGPoint(x: 30, y: 10))
+        parent.isHidden = true
+        XCTAssertFalse(DirectSurface.fullyVisible(child))
+        parent.isHidden = false
+        child.isHidden = true
+        XCTAssertFalse(DirectSurface.fullyVisible(child))
+        child.isHidden = false
+        child.setFrameSize(.zero)
+        XCTAssertFalse(DirectSurface.fullyVisible(child))
+    }
+
     func testDetachedConnectButtonReachesTheWindowCheckAndStaysDisconnected() {
         _ = NSApplication.shared
         let panel = SliderPanel()
@@ -34,6 +77,7 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertTrue(hints[2].contains("grant"))
         XCTAssertTrue(hints[3].contains("verify"))
         XCTAssertTrue(hints[4].contains("connected"))
+        XCTAssertNotEqual(SliderPanel.connectionHint(.covered), SliderPanel.connectionHint(.focus))
     }
 
     private final class Capture {
