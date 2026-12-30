@@ -19,9 +19,10 @@ In the slider sample, bring the window to the front for a focus failure and keep
 
 In Console, filter by subsystem `TactileDirect` and category `connection`. Check the last stage on each side.
 
-1. The service starts listening and issues the grant. The sample records the Connect action and validates its control surface.
-2. The client connects and the service accepts. Both sides check the kernel identity and signing requirement. A refusal records the failing stage and, where available, a numeric system error.
-3. The client sends its registration. Only after the service accepts the window and mapping do both sides report an open session. Closing the listener after authentication is normal.
+1. The sample reports startup, window visibility, key-window changes and the first drawing of the Connect button. The first mouse down in the sample window and presses on its button have separate entries. A mouse down alone does not confirm that the action ran.
+2. Tactile records the **Choose an app…** action, whether the panel was ready, and whether the chooser returned a selection or was cancelled. A selection still needs to pass the signed-app check before the listener opens.
+3. The sample records the Connect action and validates its control surface. The client connects and the service accepts. Both sides check the kernel identity and signing requirement. A refusal records the failing stage and, where available, a numeric system error.
+4. The client sends its registration. Only after the service accepts the window and mapping do both sides report an open session. Closing the listener after authentication is normal.
 
 These diagnostics omit contact data, window titles, identifiers and audit tokens. A synthetic exchange between signed processes checks the transport and framing. It cannot verify button delivery, window eligibility or physical touch routing.
 
