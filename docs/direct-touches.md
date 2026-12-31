@@ -2,7 +2,7 @@ About: Direct touches for native macOS applications
 
 # Direct touches, protocol 1
 
-An application may request the individual fingers on **one paired touchscreen** while its chosen window is active. The default is off. This is a private integration preview for macOS 14 and later. It does not inject system touch events. Neither the client nor the sample opens a digitizer, requests Input Monitoring or posts pointer events.
+An application may request the individual fingers on **one paired touchscreen** while its chosen window is active. The default is off. Tactile 0.8.0 introduces protocol 1 for macOS 14 and later. It does not inject system touch events. Neither the client nor the sample opens a digitizer, requests Input Monitoring or posts pointer events.
 
 ## Operator contract
 
@@ -27,7 +27,7 @@ When troubleshooting the slider sample, check the last successful stage before t
 
 The receiving app must stop direct input before covering its controls with another view inside the same window. Tactile can detect a separate overlapping window but cannot inspect the app’s internal view stacking.
 
-For a transport failure, check that the grant is still open. For an identity failure, verify that both apps are the intended signed builds. Granting the receiver Accessibility or Input Monitoring is unnecessary.
+For a transport failure, check that the grant is still open. If both apps accepted each other's identity but registration ended as `.invalid`, check that the entire receiving window is on the display paired with the selected touchscreen. Move it there before granting a new session. For an identity failure, verify that both apps are the intended signed builds. Granting the receiver Accessibility or Input Monitoring is unnecessary.
 
 In Console, filter by subsystem `TactileDirect` and category `connection`. Check the last stage on each side.
 
