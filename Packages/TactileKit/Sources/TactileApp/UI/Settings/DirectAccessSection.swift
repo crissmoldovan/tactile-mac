@@ -20,12 +20,18 @@ struct DirectAccessSection: View {
             } else {
                 Button("Choose an app…") { access.choose(touchscreen.id) }
                     .disabled(touchscreen.mode != .driving || !touchscreen.behaviour.multiFingerAvailable)
-                Text(access.message.isEmpty
-                     ? "Start setup in a compatible app, or choose an app here for one session. Tap this touchscreen once and lift first."
-                     : access.message)
+                if !access.message.isEmpty {
+                    Text(access.message).foregroundStyle(.secondary)
+                } else if requests.automaticSetupAvailable {
+                    Text("Start setup in a compatible app, or choose an app here for one session. Tap this touchscreen once and lift first.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if touchscreen.isConnected && !requests.automaticSetupAvailable {
+                Text("Automatic setup isn’t available. Choose an app for one session instead.")
                     .foregroundStyle(.secondary)
             }
-            if !requests.problem.isEmpty, requests.problemPanel == nil || requests.problemPanel == touchscreen.id {
+            if !requests.problem.isEmpty, requests.problemPanel == touchscreen.id {
                 Text(requests.problem).foregroundStyle(.secondary)
             }
             if requests.resetOfferedFor == touchscreen.id {

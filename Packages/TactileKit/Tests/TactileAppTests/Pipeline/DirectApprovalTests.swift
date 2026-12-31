@@ -22,6 +22,9 @@ final class DirectApprovalTests: XCTestCase {
         XCTAssertEqual(fixture.writes, 0)
         XCTAssertEqual(requests.approvals.items, [scope()])
         XCTAssertNil(requests.resetOfferedFor)
+        XCTAssertEqual(requests.problemPanel, panel)
+        XCTAssertTrue(requests.problem.contains("readable again"))
+        XCTAssertFalse(requests.automaticSetupAvailable)
         fixture.unreadable = true
         XCTAssertFalse(requests.forgetPanel(panel))
         fixture.fail = true
@@ -31,7 +34,12 @@ final class DirectApprovalTests: XCTestCase {
         requests.resetUnreadableApprovals(for: panel)
         XCTAssertNil(requests.resetOfferedFor)
         XCTAssertTrue(fixture.value.items.isEmpty)
+        XCTAssertEqual(requests.problemPanel, panel)
+        XCTAssertTrue(requests.problem.contains("were reset"))
         XCTAssertTrue(requests.forgetPanel(panel))
+        XCTAssertNil(requests.problemPanel)
+        XCTAssertTrue(requests.problem.isEmpty)
+        XCTAssertFalse(requests.automaticSetupAvailable)
     }
 
     func testApprovalNamespaceMatchesStoredGroupAndServiceAcrossUpdates() throws {

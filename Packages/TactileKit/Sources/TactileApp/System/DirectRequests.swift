@@ -15,7 +15,8 @@ final class DirectRequests {
     private(set) var problem = ""
     private(set) var problemPanel: TouchscreenID?
     private(set) var resetOfferedFor: TouchscreenID?
-    @ObservationIgnored private var listener: DirectListener?
+    private var listener: DirectListener?
+    var automaticSetupAvailable: Bool { listener != nil }
     @ObservationIgnored private var pending: DirectChannel?
     @ObservationIgnored private var pendingScope: DirectApproval?
     @ObservationIgnored private var gate = ApprovalPromptGate()
@@ -28,9 +29,7 @@ final class DirectRequests {
     func start(_ service: DirectAccess) {
         access = service
         approvals = (try? store.read()) ?? DirectApprovals()
-        do {
-            listener = try DirectListener(setupRequest: { [weak self] channel in self?.receive(channel) })
-        } catch { problem = "Automatic setup isn’t available. Choose an app for one session instead." }
+        listener = try? DirectListener(setupRequest: { [weak self] channel in self?.receive(channel) })
     }
 
     func shutdown() {
@@ -67,12 +66,15 @@ final class DirectRequests {
         do {
             do {
                 refresh(try store.read())
+                problem = "Approvals are readable again. Nothing was removed. Try forgetting this touchscreen again."
             } catch is DecodingError {
                 try store.write(DirectApprovals())
                 if access?.approved != nil { access?.stop() }
                 pending?.finish(.stopped)
                 refresh(DirectApprovals())
+                problem = "App approvals were reset. You can now forget this touchscreen."
             }
+            problemPanel = id
         } catch {
             problemPanel = id
             problem = "Couldn’t reset saved approvals. Unlock the Mac and try again."
