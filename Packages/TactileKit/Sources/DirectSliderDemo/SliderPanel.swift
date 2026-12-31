@@ -162,6 +162,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
                 if state == .update { return }
                 self.requestOnReturn = true
                 if self.window.isKeyWindow && NSApp.isActive { self.request() }
+            } catch is CancellationError {
+                self.label.stringValue = "Setup cancelled. Choose Set Up Multi-Touch to try again."
             } catch { self.label.stringValue = error.localizedDescription }
         }
     }

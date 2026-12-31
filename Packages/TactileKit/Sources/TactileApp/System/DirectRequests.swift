@@ -13,6 +13,8 @@ final class DirectRequests {
     private let store: ApprovalStorage
     private(set) var approvals = DirectApprovals()
     private(set) var problem = ""
+    private(set) var problemPanel: TouchscreenID?
+    private(set) var resetOfferedFor: TouchscreenID?
     @ObservationIgnored private var listener: DirectListener?
     @ObservationIgnored private var pending: DirectChannel?
     @ObservationIgnored private var pendingScope: DirectApproval?
@@ -44,10 +46,36 @@ final class DirectRequests {
             var current = try store.read()
             current.forget(scope)
             try store.write(current)
-            approvals = current
-            problem = ""
+            refresh(current)
         } catch {
+            problemPanel = scope.panel
             problem = "Access stopped, but the saved approval couldn’t be removed. Unlock the Mac and try again."
+        }
+    }
+
+    private func refresh(_ current: DirectApprovals) {
+        approvals = current
+        problem = ""
+        problemPanel = nil
+        resetOfferedFor = nil
+    }
+
+    /// Only after a separate confirmation for all screens. A locked store or
+    /// one that became readable again must never be treated as corrupt.
+    func resetUnreadableApprovals(for id: TouchscreenID) {
+        guard resetOfferedFor == id else { return }
+        do {
+            do {
+                refresh(try store.read())
+            } catch is DecodingError {
+                try store.write(DirectApprovals())
+                if access?.approved != nil { access?.stop() }
+                pending?.finish(.stopped)
+                refresh(DirectApprovals())
+            }
+        } catch {
+            problemPanel = id
+            problem = "Couldn’t reset saved approvals. Unlock the Mac and try again."
         }
     }
 
@@ -61,13 +89,19 @@ final class DirectRequests {
             let matches = current.items.filter { $0.panel == id }
             for entry in matches { current.forget(entry) }
             if !matches.isEmpty { try store.write(current) }
-            approvals = current
-            problem = ""
+            refresh(current)
             return true
+        } catch is DecodingError {
+            problemPanel = id
+            resetOfferedFor = id
+            problem = "Tactile can’t read saved app approvals. Try a newer version or reset approvals before forgetting this touchscreen."
+            return false
         } catch ApprovalStore.Failure.unprovisioned {
             // This build cannot create or use remembered approvals.
             return true
         } catch {
+            problemPanel = id
+            resetOfferedFor = nil
             problem = "Couldn't remove saved approvals. Unlock the Mac and try forgetting the touchscreen again."
             return false
         }
@@ -182,9 +216,9 @@ final class DirectRequests {
                         var current = try self.store.read()
                         current.apply(choice, to: scope)
                         try self.store.write(current)
-                        self.approvals = current
-                        self.problem = ""
+                        self.refresh(current)
                     } catch {
+                        self.problemPanel = scope.panel
                         self.problem = "Couldn’t save access. Try again with Allow Once."
                         channel.finish(.rejected)
                         return

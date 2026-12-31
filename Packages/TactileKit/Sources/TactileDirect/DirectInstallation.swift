@@ -13,8 +13,8 @@ public enum DirectInstallError: Error, Equatable, LocalizedError {
         case .unavailable: return "There’s no compatible Tactile release for this Mac yet."
         case .download: return "Couldn’t download Tactile. Check your connection and try again."
         case .verification: return "Couldn’t verify the official Tactile release. Nothing was opened."
-        case .destination: return "Can’t install in your Applications folder. Check access and available space."
-        case .launch: return "Open Tactile from your Applications folder, then try again."
+        case .destination: return "Can’t install in ~/Applications. Check available disk space and folder access."
+        case .launch: return "Open Tactile in Finder, then try again. New installs are in ~/Applications."
         }
     }
 }
@@ -97,8 +97,8 @@ public enum DirectInstallation: Equatable, Sendable {
     }
 }
 
-// Install beside the destination so the final rename is atomic. The staging
-// folder is ours alone. Do not use the running Tactile updater's cache or helper.
+// Keep staging on the target volume for the atomic move, but out of Applications
+// in case the receiver quits unexpectedly. Never sweep another install's files.
 struct FirstInstall: Sendable {
     let network: UpdateNetwork
     let verifier: UpdateVerifier
@@ -120,16 +120,22 @@ struct FirstInstall: Sendable {
         else { throw DirectInstallError.unavailable }
         guard site.isOnSite(offer.archive.url) else { throw DirectInstallError.download }
 
-        let staging = parent.appendingPathComponent(".tactile-" + UUID().uuidString)
         if !files.fileExists(atPath: parent.path), mkdir(parent.path, 0o700) != 0 {
             throw DirectInstallError.destination
         }
         var folder = stat()
         guard lstat(parent.path, &folder) == 0, folder.st_mode & S_IFMT == S_IFDIR,
-              folder.st_uid == geteuid(), mkdir(staging.path, 0o700) == 0 else {
+              folder.st_uid == geteuid() else {
             throw DirectInstallError.destination
         }
-        defer { try? files.removeItem(at: staging) }
+        let temporary: URL
+        do {
+            temporary = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                      appropriateFor: parent, create: true)
+        } catch { throw DirectInstallError.destination }
+        defer { try? files.removeItem(at: temporary) }
+        let staging = temporary.appendingPathComponent("payload", isDirectory: true)
+        guard mkdir(staging.path, 0o700) == 0 else { throw DirectInstallError.destination }
         let zip = staging.appendingPathComponent("release.zip")
         await progress(.downloading)
         let response: HTTPResult
@@ -138,6 +144,12 @@ struct FirstInstall: Sendable {
                                                    allowingRedirect: { site.allowsDownload(from: $0) })
         } catch {
             try Task.checkCancellation()
+            let failure = error as NSError
+            if (failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.fileWriteOutOfSpace.rawValue) ||
+                (failure.domain == NSPOSIXErrorDomain && failure.code == Int(ENOSPC)) ||
+                (failure.domain == NSURLErrorDomain && failure.code == URLError.cannotWriteToFile.rawValue) {
+                throw DirectInstallError.destination
+            }
             throw DirectInstallError.download
         }
         try Task.checkCancellation()
@@ -146,6 +158,8 @@ struct FirstInstall: Sendable {
         await progress(.verifying)
         let checked = await verifier.verify(zip, offer: offer, running: absent.versionAndBuild,
                                             unpackingInto: staging.appendingPathComponent("unpacked"))
+        try Task.checkCancellation()
+        if case .failure(.couldNotPrepare) = checked { throw DirectInstallError.destination }
         guard case .success(let update) = checked, update.info.identifier == DirectInstallation.identifier
         else { throw DirectInstallError.verification }
         let quarantine: [String: Any] = [

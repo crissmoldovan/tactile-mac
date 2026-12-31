@@ -68,7 +68,8 @@ struct TouchscreenPane: View {
                 }
             } else {
                 if DirectAccess.shared.model != nil,
-                   !DirectRequests.shared.problem.isEmpty ||
+                   DirectRequests.shared.problemPanel == touchscreen.id ||
+                   DirectRequests.shared.resetOfferedFor == touchscreen.id ||
                    DirectRequests.shared.approvals.items.contains(where: { $0.panel == touchscreen.id }) {
                     DirectAccessSection(touchscreen: touchscreen)
                 }

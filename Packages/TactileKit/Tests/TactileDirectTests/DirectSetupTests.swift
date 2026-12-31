@@ -45,8 +45,22 @@ final class DirectSetupTests: XCTestCase {
         XCTAssertEqual(BundleInfo.read(app: url)?.version, "0.8.0")
     }
 
+    func testCancellingBeforePlacementRemovesStagingAndLeavesNoApp() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let task = Task { try await fixture.install(cancelAfterDownload: true) }
+        do {
+            _ = try await task.value
+            XCTFail("Installed after cancellation")
+        } catch is CancellationError {}
+        let staged = await fixture.staging.location
+        let directory = try XCTUnwrap(staged)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.target.path))
+    }
+
     func testRefusesBadArchiveWrongDeveloperOldFeedAndForeignRedirect() async throws {
-        for failure in [Failure.signature, .developer, .old, .redirect, .race, .interrupted] {
+        for failure in [Failure.signature, .developer, .old, .redirect, .race, .interrupted, .diskFull] {
             let fixture = try Fixture(failure)
             defer { fixture.clean() }
             do { _ = try await fixture.install(); XCTFail("Installed an invalid release") }
@@ -62,20 +76,27 @@ final class DirectSetupTests: XCTestCase {
     }
 }
 
+private actor Staging {
+    private(set) var location: URL?
+    func record(_ zip: URL) { location = zip.deletingLastPathComponent().deletingLastPathComponent() }
+}
+
 private enum Failure {
-    case signature, developer, old, redirect, race, interrupted
+    case signature, developer, old, redirect, race, interrupted, diskFull
     var expected: DirectInstallError {
         switch self {
         case .signature, .developer: return .verification
         case .old: return .unavailable
         case .redirect, .interrupted: return .download
         case .race: return .occupied
+        case .diskFull: return .destination
         }
     }
 }
 
 // Exercise the real feed decoder and verifier with a throwaway test key. No app is run.
 private struct Fixture: UpdateNetwork, ArchiveUnpacking, CodeSignatureChecking {
+    let staging = Staging()
     let failure: Failure?
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let key = Curve25519.Signing.PrivateKey()
@@ -89,10 +110,14 @@ private struct Fixture: UpdateNetwork, ArchiveUnpacking, CodeSignatureChecking {
 
     func clean() { try? FileManager.default.removeItem(at: folder) }
 
-    func install() async throws -> URL {
+    func install(cancelAfterDownload: Bool = false) async throws -> URL {
         let verifier = UpdateVerifier(trust: UpdateTrust(keys: ["fixture": key.publicKey]),
                                       unpacker: self, codeSignature: self)
-        return try await FirstInstall(network: self, verifier: verifier).run(in: folder) { _ in }
+        return try await FirstInstall(network: self, verifier: verifier).run(in: folder) { stage in
+            if cancelAfterDownload, case .installing = stage {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
     }
 
     func fetch(_ url: URL, allowingRedirect: @escaping @Sendable (URL) -> Bool) async throws -> (Data, HTTPResult) {
@@ -109,6 +134,9 @@ private struct Fixture: UpdateNetwork, ArchiveUnpacking, CodeSignatureChecking {
 
     func download(_ url: URL, to destination: URL,
                   allowingRedirect: @escaping @Sendable (URL) -> Bool) async throws -> HTTPResult {
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        await staging.record(destination)
+        if failure == .diskFull { throw CocoaError(.fileWriteOutOfSpace) }
         try archive.write(to: destination)
         if failure == .interrupted { throw URLError(.networkConnectionLost) }
         let foreign = URL(string: "https://example.org/app.zip")!

@@ -5,6 +5,35 @@ import TactileScreens
 @testable import TactileApp
 
 final class DirectApprovalTests: XCTestCase {
+    @MainActor func testUnreadableApprovalsRequireExplicitResetAndRecheck() {
+        let panel = DeskFixture.ilitekID
+        let fixture = MemoryApprovals()
+        let requests = DirectRequests(store: fixture)
+        fixture.unreadable = true
+        XCTAssertFalse(requests.forgetPanel(panel))
+        XCTAssertEqual(requests.resetOfferedFor, panel)
+        XCTAssertEqual(fixture.writes, 0)
+        requests.resetUnreadableApprovals(for: TouchscreenID(rawValue: "other"))
+        XCTAssertEqual(fixture.writes, 0)
+        // Never erase a readable record that appeared while confirmation was open.
+        fixture.unreadable = false
+        fixture.value.apply(.remember, to: scope())
+        requests.resetUnreadableApprovals(for: panel)
+        XCTAssertEqual(fixture.writes, 0)
+        XCTAssertEqual(requests.approvals.items, [scope()])
+        XCTAssertNil(requests.resetOfferedFor)
+        fixture.unreadable = true
+        XCTAssertFalse(requests.forgetPanel(panel))
+        fixture.fail = true
+        requests.resetUnreadableApprovals(for: panel)
+        XCTAssertEqual(requests.resetOfferedFor, panel)
+        fixture.fail = false
+        requests.resetUnreadableApprovals(for: panel)
+        XCTAssertNil(requests.resetOfferedFor)
+        XCTAssertTrue(fixture.value.items.isEmpty)
+        XCTAssertTrue(requests.forgetPanel(panel))
+    }
+
     func testApprovalNamespaceMatchesStoredGroupAndServiceAcrossUpdates() throws {
         let bundle = "org.example.Tactile"
         let appID = "ABCDE12345." + bundle
@@ -36,6 +65,8 @@ final class DirectApprovalTests: XCTestCase {
         h.source.unplug(DeskFixture.ilitekHandle)
         fixture.fail = true
         h.model.perform(.forget(id))
+        XCTAssertNil(service.resetOfferedFor)
+        XCTAssertEqual(service.problemPanel, id)
         XCTAssertTrue(h.model.snapshot.touchscreens.contains { $0.id == id })
         XCTAssertEqual(fixture.value.items.count, 3)
         fixture.fail = false
@@ -144,11 +175,16 @@ final class DirectApprovalTests: XCTestCase {
 private final class MemoryApprovals: ApprovalStorage {
     var value = DirectApprovals()
     var fail = false
+    var unreadable = false
     var writes = 0
-    func read() throws -> DirectApprovals { value }
+    func read() throws -> DirectApprovals {
+        if unreadable { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Fixture")) }
+        return value
+    }
     func write(_ value: DirectApprovals) throws {
         writes += 1
         if fail { throw ApprovalStore.Failure.unavailable }
+        unreadable = false
         self.value = value
     }
 }
