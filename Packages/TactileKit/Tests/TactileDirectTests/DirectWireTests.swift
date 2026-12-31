@@ -33,9 +33,11 @@ final class DirectWireTests: XCTestCase {
             var token = audit_token_t()
             XCTAssertEqual(TDPeer(client, &token), getpid())
             let before = withUnsafeBytes(of: token) { Data($0) }
-            closer.sentEnd = data.withUnsafeBytes { Darwin.send(server, $0.baseAddress, $0.count, 0) == $0.count }
+            let sent = data.withUnsafeBytes { Darwin.send(server, $0.baseAddress, $0.count, 0) == $0.count }
+            let setup = reason == .firstTouch || reason == .rejected
+            if sent { closer.closeDelay = DirectHeartbeat(setup: setup, now: 0).tolerance }
             closer.readerCancelled(server)
-            XCTAssertTrue(closer.sentEnd)
+            XCTAssertTrue(sent)
 
             var bytes = [UInt8](repeating: 0, count: data.count)
             let count = Darwin.recv(client, &bytes, bytes.count, 0)
@@ -55,7 +57,7 @@ final class DirectWireTests: XCTestCase {
                 eof.fulfill()
             }
         }
-        await fulfillment(of: closed, timeout: 3)
+        await fulfillment(of: closed, timeout: 5)
     }
 
     @MainActor
@@ -82,10 +84,12 @@ final class DirectWireTests: XCTestCase {
 
     func testApprovalStallAllowanceEndsBeforeContacts() {
         var beat = DirectHeartbeat(setup: true, now: 1)
+        XCTAssertEqual(beat.tolerance, 2)
         XCTAssertTrue(beat.receive(1.1, at: 1.85))
         XCTAssertFalse(beat.receive(2.1, at: 2))
         XCTAssertFalse(beat.current(at: 3.9))
         beat.registering()
+        XCTAssertEqual(beat.tolerance, 0.3)
         XCTAssertTrue(beat.current(at: 2))
         XCTAssertFalse(beat.receive(1.5, at: 2))
         XCTAssertFalse(beat.current(at: 2.16))

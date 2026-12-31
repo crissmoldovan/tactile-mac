@@ -241,14 +241,16 @@ struct DirectHeartbeat {
         last = now
     }
 
+    var tolerance: TimeInterval { setup ? 2 : 0.3 }
+
     func current(at now: TimeInterval) -> Bool {
-        now >= last && now - last <= (setup ? 2 : 0.3)
+        now >= last && now - last <= tolerance
     }
 
     func gap(at now: TimeInterval) -> TimeInterval { now - last }
 
     mutating func receive(_ sent: TimeInterval, at now: TimeInterval) -> Bool {
-        guard current(at: now), sent <= now, now - sent <= (setup ? 2 : 0.3) else { return false }
+        guard current(at: now), sent <= now, now - sent <= tolerance else { return false }
         last = now
         return true
     }
@@ -262,14 +264,14 @@ struct DirectHeartbeat {
 /// descriptor alive for one heartbeat deadline, never the channel or callbacks.
 @MainActor
 final class DirectSocketClose {
-    var sentEnd = false
+    var closeDelay: TimeInterval?
 
     func readerCancelled(_ fd: Int32) {
-        guard sentEnd else {
+        guard let closeDelay else {
             close(fd)
             return
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(300)) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + closeDelay) {
             close(fd)
         }
     }
@@ -395,7 +397,7 @@ package final class DirectChannel {
     package func finish(_ reason: DirectEnd, notify: Bool = true) {
         guard !stopped else { return }
         directLog.notice("Channel closing: \(reason.rawValue, privacy: .public)")
-        socketClose.sentEnd = notify && send(.end(reason))
+        if notify && send(.end(reason)) { socketClose.closeDelay = heartbeat.tolerance }
         stopped = true
         reader.cancel()
         timer.cancel()
