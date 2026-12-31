@@ -159,7 +159,12 @@ final class DirectRequests {
 
     private func evaluate(_ channel: DirectChannel, surface: DirectSurface, interactive: Bool) {
         guard let access, access.selected == nil, let model = access.model,
-              let pipeline = model.directPipeline(on: surface.display), AXIsProcessTrusted(),
+              AXIsProcessTrusted() else { channel.finish(.device); return }
+        if model.needsFirstDirectTouch(on: surface.display) {
+            channel.finish(.firstTouch)
+            return
+        }
+        guard let pipeline = model.directPipeline(on: surface.display),
               pipeline.driving.displayFrame == surface.screen else { channel.finish(.device); return }
         let mapping = pipeline.driving
         let display = mapping.mapping.display
@@ -174,7 +179,12 @@ final class DirectRequests {
                   access.selected == nil, model.directPipeline(on: surface.display) === pipeline,
                   pipeline.driving == mapping, AXIsProcessTrusted() else { channel?.finish(.device); return }
             let elapsed = ProcessInfo.processInfo.systemUptime - began
-            let decision = DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: elapsed) {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == channel.pid else {
+                channel.finish(.focus)
+                return
+            }
+            let decision = DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: elapsed,
+                                                  automatic: !interactive) {
                 _ = model.clearDirectOverlay(on: surface.display)
                 return WindowEligibility.live(surface, pid: channel.pid, points: [], blocked: { _ in })
             }

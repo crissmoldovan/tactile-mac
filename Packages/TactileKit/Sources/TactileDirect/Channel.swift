@@ -207,7 +207,7 @@ package final class DirectListener {
                     }
                     identity = caller
                 }
-                guard let channel = try? DirectChannel(fd: socket, identity: identity) else {
+                guard let channel = try? DirectChannel(fd: socket, identity: identity, setup: pinned == nil) else {
                     directLog.notice("Listener still waiting after refusal")
                     return
                 }
@@ -228,6 +228,31 @@ package final class DirectListener {
     deinit { read.cancel() }
 }
 
+/// Opening an approval panel can stall the main thread on first use.
+/// Only the pre-registration exchange has extra time. Neither endpoint
+/// may use that allowance for a session carrying actual contacts.
+struct DirectHeartbeat {
+    private(set) var setup: Bool
+    private var last: TimeInterval
+
+    init(setup: Bool, now: TimeInterval) {
+        self.setup = setup
+        last = now
+    }
+
+    func current(at now: TimeInterval) -> Bool {
+        now >= last && now - last <= (setup ? 2 : 0.3)
+    }
+
+    mutating func receive(_ sent: TimeInterval, at now: TimeInterval) -> Bool {
+        guard current(at: now), sent <= now, now - sent <= (setup ? 2 : 0.3) else { return false }
+        last = now
+        return true
+    }
+
+    mutating func registering() { setup = false }
+}
+
 /// All socket calls on the contact path are non-blocking. A short write
 /// terminates this connection instead of queuing stale movement or losing an edge.
 @MainActor
@@ -241,7 +266,7 @@ package final class DirectChannel {
     private let timer: DispatchSourceTimer
     private var wire = Wire()
     private var stopped = false
-    private var lastBeat = ProcessInfo.processInfo.systemUptime
+    private var heartbeat: DirectHeartbeat
     package var onMessage: ((DirectMessage) -> Void)?
     package var onEnd: ((DirectEnd) -> Void)?
     package var onTick: (() -> Void)?
@@ -256,11 +281,12 @@ package final class DirectChannel {
             throw DirectEnd.transport
         }
         directLog.notice("Client socket connected")
-        return try DirectChannel(fd: fd, identity: identity)
+        return try DirectChannel(fd: fd, identity: identity, setup: setup)
     }
 
-    fileprivate init(fd: Int32, identity: AppIdentity) throws {
+    fileprivate init(fd: Int32, identity: AppIdentity, setup: Bool) throws {
         self.identity = identity
+        heartbeat = DirectHeartbeat(setup: setup, now: ProcessInfo.processInfo.systemUptime)
         do { (pid, token, signature) = try identity.authenticate(fd) }
         catch { close(fd); throw error }
         self.fd = fd
@@ -283,15 +309,16 @@ package final class DirectChannel {
 
     package func send(_ message: DirectMessage) -> Bool {
         guard !stopped, samePeer(), let data = try? Wire.encode(message) else { return false }
+        if case .request = message { heartbeat.registering() }
         return data.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) == $0.count }
     }
 
     private func tick() {
         guard !stopped else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastBeat <= 0.3 else { finish(.timeout); return }
+        guard heartbeat.current(at: now) else { finish(.timeout); return }
         onTick?()
-        if !send(.heartbeat(now)) { finish(.transport, notify: false) }
+        if !stopped && !send(.heartbeat(ProcessInfo.processInfo.systemUptime)) { finish(.transport, notify: false) }
     }
 
     private func readAvailable() {
@@ -304,11 +331,11 @@ package final class DirectChannel {
             for message in try wire.append(Data(bytes.prefix(count))) {
                 if stopped { break }
                 let now = ProcessInfo.processInfo.systemUptime
-                guard now - lastBeat <= 0.3 else { finish(.timeout); break }
+                if case .request = message { heartbeat.registering() }
+                guard heartbeat.current(at: now) else { finish(.timeout); break }
                 switch message {
                 case let .heartbeat(time):
-                    guard time <= now, now - time <= 0.3 else { finish(.timeout); return }
-                    lastBeat = now
+                    guard heartbeat.receive(time, at: now) else { finish(.timeout); return }
                 case let .end(reason): finish(reason, notify: false)
                 default: onMessage?(message)
                 }

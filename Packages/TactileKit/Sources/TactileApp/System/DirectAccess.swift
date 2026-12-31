@@ -9,11 +9,13 @@ import TactileScreens
 enum DirectHandoff: Equatable {
     case waiting, ready, refused(DirectEnd)
 
-    @MainActor static func evaluate(idle: Bool, elapsed: TimeInterval,
+    @MainActor static func evaluate(idle: Bool, elapsed: TimeInterval, automatic: Bool = false,
                                     check: () -> DirectEnd?) -> Self {
         // Only before registration. A tap can outlive mouse-up, and the window
         // server can still list an overlay for one turn after orderOut.
-        let expired = elapsed >= 1
+        // A foreground tap can turn into a drag while the receiver is
+        // becoming active. Let the desktop finish it before a silent return.
+        let expired = elapsed >= (automatic ? 4 : 1)
         guard idle else { return expired ? .refused(.busy) : .waiting }
         if let reason = check() {
             if reason == .covered && !expired { return .waiting }
@@ -194,7 +196,8 @@ final class DirectAccess {
                 }
             }
         }
-        let decision = DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: elapsed) {
+        let decision = DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: elapsed,
+                                              automatic: approved != nil) {
             if let number = model.clearDirectOverlay(on: surface.display) { overlayNumber = number }
             return check([])
         }
@@ -258,11 +261,28 @@ final class DirectAccess {
         } else if reason == .device {
             message = "Check the display, touch settings and Accessibility access before choosing the app again."
         } else {
-            message = "Direct touches ended (\(reason.rawValue)). Lift all fingers before continuing."
+            message = Self.endHint(reason)
         }
         obstruction = nil
         coverageHint = nil
         overlayNumber = nil
+    }
+
+    static func endHint(_ reason: DirectEnd) -> String {
+        switch reason {
+        case .geometry: "Move the entire control window onto the paired display."
+        case .outside: "A touch started outside the controls. Return to the app to reconnect."
+        case .leftControls: "A finger left the controls. Lift your fingers before the next drag."
+        case .focus: "Paused while another window is in front."
+        case .stopped: "Direct touches are off."
+        case .covered: "Move overlapping windows away from the controls."
+        case .firstTouch: "Tap the touchscreen once and lift your finger."
+        case .device: "Check the paired display and touchscreen settings."
+        case .rejected: "Touch interrupted. Lift your fingers and try again."
+        case .invalid: "Tactile couldn’t verify the app or its control window."
+        case .busy: "Lift all fingers before trying again."
+        case .timeout, .transport: "Connection interrupted. Return to the app to reconnect."
+        }
     }
 }
 
@@ -328,7 +348,7 @@ enum WindowEligibility {
         guard surface.valid, pid > 0 else { return .invalid }
         for point in points {
             let local = surface.relative(point)
-            guard (0...1).contains(local.x), (0...1).contains(local.y) else { return .geometry }
+            guard (0...1).contains(local.x), (0...1).contains(local.y) else { return .outside }
         }
         for row in windows {
             if (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue == 0 { continue }

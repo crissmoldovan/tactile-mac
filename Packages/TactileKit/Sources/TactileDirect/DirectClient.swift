@@ -83,7 +83,7 @@ struct DirectActivation {
 
     mutating func check(elapsed: TimeInterval, active: Bool, key: Bool, visible: Bool,
                         frontmost: Bool) -> Decision {
-        guard !finished, active, elapsed >= 0, elapsed < 0.5 else {
+        guard !finished, active, elapsed >= 0, elapsed < 1.5 else {
             finished = true
             return .cancel
         }
@@ -129,12 +129,16 @@ public final class DirectClient {
 
     /// Ask Tactile to present approval for the foreground control. Call from a user action.
     public func requestAccess(in view: NSView) throws {
-        try setup(in: view, interactive: true)
+        try awaitWindow(in: view, interactive: true)
     }
 
-    /// Call once on foreground activation. The window has up to half a second
+    /// Call once on foreground activation. The window has up to 1.5 seconds
     /// to settle. Completion arrives through onStatus. Never prompts or installs.
     public func resumeIfAllowed(in view: NSView) throws {
+        try awaitWindow(in: view, interactive: false)
+    }
+
+    private func awaitWindow(in view: NSView, interactive: Bool) throws {
         guard channel == nil, pendingResume == nil else { throw DirectEnd.busy }
         guard let window = view.window, NSApp.isActive, !window.isMiniaturized,
               window.attachedSheet == nil else { throw DirectEnd.focus }
@@ -166,13 +170,17 @@ public final class DirectClient {
                 case .wait:
                     do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
                 case .cancel:
-                    directLog.notice("Automatic setup cancelled before window readiness")
+                    directLog.notice("Setup cancelled before window readiness")
                     self?.endSession(.focus)
                     return
                 case .connect:
                     guard let self, !Task.isCancelled else { return }
                     self.pendingResume = nil
-                    do { try self.setup(in: view, interactive: false) }
+                    // Only a deliberate setup can yield to Tactile's own panel.
+                    if interactive { self.removeObservations() }
+                    let elapsed = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+                    directLog.notice("Window ready after \(elapsed, privacy: .public) ms")
+                    do { try self.setup(in: view, interactive: interactive) }
                     catch { self.ended(error as? DirectEnd ?? .transport) }
                     return
                 }
@@ -223,13 +231,11 @@ public final class DirectClient {
         }
         guard link.send(.setup(original, interactive: interactive)) else {
             link.finish(.transport, notify: false)
-            // A deferred resume already reported the failure through onEnd.
-            if interactive { throw DirectEnd.transport }
+            // Both paths already reported the failure through onEnd.
             return
         }
         if interactive {
             directLog.notice("Interactive setup request sent")
-            status(.connecting)
         } else {
             directLog.notice("Automatic setup request sent after window readiness")
         }

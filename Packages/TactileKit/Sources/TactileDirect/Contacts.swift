@@ -14,6 +14,7 @@ public struct DirectPoint: Equatable, Codable, Sendable {
 
 public enum DirectEnd: String, Codable, Sendable, Error {
     case stopped, focus, covered, geometry, device, rejected, timeout, transport, invalid, busy
+    case firstTouch, outside, leftControls
 }
 
 public enum DirectPhase: Equatable, Sendable {

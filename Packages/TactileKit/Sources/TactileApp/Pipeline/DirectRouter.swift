@@ -83,9 +83,10 @@ final class DirectRouter {
             // the finger (Stop becomes Connect). Claim it before revoking so
             // the whole group drains without a click. A first touch after
             // focus has already moved still belongs to the desktop.
-            if problem == .geometry { ownsGroup = true }
+            let leaving = ownsGroup && problem == .outside
+            if problem == .geometry || problem == .outside { ownsGroup = true }
             let consumed = ownsGroup
-            revoke(problem)
+            revoke(leaving ? .leftControls : problem)
             if clear { draining.remove(id) }
             return consumed
         }

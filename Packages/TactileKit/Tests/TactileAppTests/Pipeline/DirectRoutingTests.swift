@@ -106,8 +106,8 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertTrue(SliderPanel.endHint(.busy).contains("choose"))
         XCTAssertTrue(SliderPanel.endHint(.busy).contains("too long"))
         XCTAssertTrue(SliderPanel.endHint(.device).contains("touch settings"))
-        XCTAssertEqual(SliderPanel.endHint(.covered), "Lift fingers. " + coverage)
-        XCTAssertTrue(SliderPanel.endHint(.timeout).contains("Lift all fingers"))
+        XCTAssertEqual(SliderPanel.endHint(.covered), coverage)
+        XCTAssertTrue(SliderPanel.endHint(.timeout).contains("Reconnect"))
     }
 
     private final class Capture {
@@ -286,7 +286,7 @@ final class DirectRoutingTests: XCTestCase {
             // Stop is outside the registered tracks. Its title can become Connect before lift.
             p.handle(glassFrame(1, (1,0.5,0.05)))
             XCTAssertNil(route.target)
-            XCTAssertEqual(capture.failures, [.geometry])
+            XCTAssertEqual(capture.failures, [.outside])
             XCTAssertTrue(route.suppressesLogging(p.id))
             if addFinger {
                 p.handle(glassFrame(1.01, (1,0.5,0.05), (2,0.3,0.5)))
@@ -303,6 +303,21 @@ final class DirectRoutingTests: XCTestCase {
             XCTAssertEqual(out.count(.down), 1)
             XCTAssertEqual(out.count(.up), 1)
         }
+    }
+
+    func testLeavingControlMidDragCancelsAndDrainsBeforeNewInput() {
+        let (p, route, out, capture) = setupRoute { points in
+            points.contains { $0.y < 0.1 } ? .outside : nil
+        }
+        p.handle(glassFrame(1, (1,0.5,0.5)))
+        p.handle(glassFrame(1.01, (1,0.5,0.05)))
+        XCTAssertEqual(capture.failures, [.leftControls])
+        XCTAssertEqual(capture.frames.count, 1)
+        XCTAssertTrue(route.suppressesLogging(p.id))
+        p.handle(glassFrame(1.02, (2,0.5,0.5)))
+        p.handle(glassFrame(1.03))
+        XCTAssertFalse(route.suppressesLogging(p.id))
+        XCTAssertTrue(out.events.isEmpty)
     }
 
     func testIneligibleWindowKeepsOrdinaryTapAndDoesNotLeakContacts() {

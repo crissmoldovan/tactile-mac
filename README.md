@@ -112,7 +112,9 @@ Direct touches are off by default. A [compatible app](docs/direct-touches.md) ca
 3. In Direct Sliders, choose **Continue**. Look for **Tactile • Direct touches** over the app on the same display. Check the display and app identity. Choose **Allow Once** for this session or **Allow & Remember** to let that signed build reconnect on this touchscreen. **Don’t Allow** leaves direct input off. Keep the controls in front, clear of other windows, and wait for confirmation.
 4. Touch the controls. Each finger can operate a separate control. Tactile suppresses mouse events, scrolling and gestures for those touches.
 
-Touching outside the controls while the app is active ends the session. That touch won't click whatever is underneath. Lift all fingers, then tap again to use the touchscreen normally.
+When you switch back to the sliders with saved access, wait for **Direct** and start a fresh drag. If the screen is still settling, lift your fingers. **Reconnect** checks saved access without opening another approval window. If access is missing, choose **Set Up Multi-Touch**.
+
+Starting a touch outside the controls ends the session. That touch won't click whatever is underneath. If a finger leaves the controls during a drag, the drag ends and the sliders try to reconnect with saved access. Lift all fingers before starting again.
 
 Switching away or covering the controls also ends the session. In Tactile’s **Settings**, select your touchscreen and open **Direct touches**. **Stop direct touches** ends the current session. **Forget App** also removes permission to reconnect. After a change to the signed build or display, approve the new pairing.
 

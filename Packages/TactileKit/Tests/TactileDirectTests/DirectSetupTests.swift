@@ -36,15 +36,25 @@ final class DirectSetupTests: XCTestCase {
     }
 
     func testActivationStopsAtDeadlineOrOnResignEvenIfFocusReturns() {
-        for end in [0.08, 0.5] {
+        for end in [0.08, 1.5] {
             var activation = DirectActivation()
             XCTAssertEqual(activation.check(elapsed: 0, active: true, key: true,
                                              visible: true, frontmost: true), .wait)
-            XCTAssertEqual(activation.check(elapsed: end, active: end == 0.5, key: true,
+            XCTAssertEqual(activation.check(elapsed: end, active: end == 1.5, key: true,
                                              visible: true, frontmost: true), .cancel)
             XCTAssertEqual(activation.check(elapsed: end + 0.01, active: true, key: true,
                                              visible: true, frontmost: true), .cancel)
         }
+    }
+
+    func testLateWorkspaceActivationCanStillReturnOnce() {
+        var activation = DirectActivation()
+        for ms in stride(from: 0, through: 1200, by: 25) {
+            XCTAssertEqual(activation.check(elapsed: Double(ms) / 1000, active: true, key: true,
+                                             visible: true, frontmost: ms >= 1200), .wait)
+        }
+        XCTAssertEqual(activation.check(elapsed: 1.26, active: true, key: true, visible: true, frontmost: true), .connect)
+        XCTAssertEqual(activation.check(elapsed: 1.3, active: true, key: true, visible: true, frontmost: true), .cancel)
     }
 
     func testNotarizedReleaseRequirementCompiles() {

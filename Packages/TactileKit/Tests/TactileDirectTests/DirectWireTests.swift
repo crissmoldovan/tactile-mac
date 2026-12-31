@@ -3,6 +3,18 @@ import XCTest
 @testable import TactileDirect
 
 final class DirectWireTests: XCTestCase {
+    func testApprovalStallAllowanceEndsBeforeContacts() {
+        var beat = DirectHeartbeat(setup: true, now: 1)
+        XCTAssertTrue(beat.receive(1.1, at: 1.85))
+        XCTAssertFalse(beat.receive(2.1, at: 2))
+        XCTAssertFalse(beat.current(at: 3.9))
+        beat.registering()
+        XCTAssertTrue(beat.current(at: 2))
+        XCTAssertFalse(beat.receive(1.5, at: 2))
+        XCTAssertFalse(beat.current(at: 2.16))
+        XCTAssertFalse(DirectHeartbeat(setup: false, now: 1).current(at: 1.31))
+    }
+
     func testLocalTestProcessCannotImpersonateTheService() throws {
         var sockets: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0 else { return XCTFail("socketpair") }

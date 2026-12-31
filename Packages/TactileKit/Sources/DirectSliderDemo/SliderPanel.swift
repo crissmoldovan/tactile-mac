@@ -4,7 +4,7 @@ import os
 
 /// A local instrument panel. Network access only for an explicit first install.
 @MainActor
-public final class SliderPanel: NSObject, NSApplicationDelegate {
+public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private lazy var window = SliderWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                   backing: .buffered, defer: false)
@@ -15,7 +15,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     private var requestOnReturn = false
     private var silent = false
     private var requestingApproval = false
-    private var stoppedByButton = false
+    private var recovery = SliderRecovery()
+    private var scheduledReturn: DispatchWorkItem?
     var statusText: String { label.stringValue }
     private static let manualTitle = "Use Manual Grant"
     private(set) lazy var toggle: NSButton = ConnectButton(title: SliderPanel.manualTitle, target: self, action: #selector(connect))
@@ -31,11 +32,15 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
             self.toggle.title = "Stop"
             self.toggle.toolTip = nil
             self.setupButton.isEnabled = false
-            if self.silent { return }
+            if self.silent {
+                self.label.stringValue = "Reconnecting… Finish your current gesture."
+                return
+            }
             self.label.stringValue = self.requestingApproval
                 ? "Look for Tactile’s approval on this screen. Stay in these two apps."
                 : "Connecting… Lift your fingers."
         case .ready:
+            self.recovery.connected()
             self.requestingApproval = false
             self.silent = false
             self.label.stringValue = "Direct • Drag two or more tracks"
@@ -45,10 +50,13 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
             self.toggle.title = Self.manualTitle
             self.toggle.toolTip = Self.manualHint
             self.setupButton.isEnabled = true
+            self.recovery.ended(reason, silent: self.silent)
+            self.setupButton.title = self.recovery.button
             self.label.stringValue = self.silent ? Self.resumeHint(reason)
                 : self.requestingApproval ? Self.setupHint(reason) : Self.endHint(reason)
             self.requestingApproval = false
             self.silent = false
+            if self.recovery.consumeRetry() { self.scheduleReturn() }
         }
     })
 
@@ -59,6 +67,9 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         directLog.notice("Slider app started")
         _ = prepareSliderLayout()
+        window.delegate = self
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(workspaceActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -99,8 +110,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     static func setupHint(_ reason: DirectEnd) -> String {
         switch reason {
         case .rejected: "Access wasn’t granted. Wait one minute, then choose Set Up Multi-Touch."
-        case .timeout, .focus: "Setup closed. Wait one minute, then try again without switching apps."
-        case .transport: "Check that Tactile is running, then choose Set Up Multi-Touch."
+        case .timeout, .focus: "Bring the sliders to the front. If approval closed, wait one minute before trying again."
+        case .transport: "Bring the sliders to the front, then choose Set Up Multi-Touch. Keep Tactile open."
         case .busy: "Finish the current request, then choose Set Up Multi-Touch."
         default: connectionHint(reason)
         }
@@ -109,7 +120,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     static func resumeHint(_ reason: DirectEnd) -> String {
         switch reason {
         case .rejected: "Choose Set Up Multi-Touch to ask Tactile for access."
-        case .transport: setupHint(reason)
+        case .transport: "Keep Tactile open, bring the sliders to the front and choose Reconnect."
         case .geometry: connectionHint(reason)
         case .covered, .device, .focus, .busy: endHint(reason)
         default: connectionHint(reason)
@@ -117,11 +128,17 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     }
 
     static func endHint(_ reason: DirectEnd) -> String {
-        if reason == .focus { return "Paused. Return to this window to reconnect if you saved access." }
-        if reason == .busy { return "Connection took too long. Please choose this app again." }
-        if reason == .device { return "Check the display and touch settings in Tactile." }
-        if reason == .covered { return "Lift fingers. " + connectionHint(reason) }
-        return "Stopped • \(reason.rawValue) • Lift all fingers"
+        switch reason {
+        case .focus: "Paused. Return to this window or choose Reconnect to use saved access."
+        case .busy: "The gesture took too long to finish. Lift your fingers and choose Reconnect."
+        case .device: "Check the display and touch settings in Tactile."
+        case .covered: connectionHint(reason)
+        case .outside: "A touch started outside the sliders. Choose Reconnect to resume."
+        case .leftControls: "A finger left the sliders. Lift your fingers before the next drag."
+        case .stopped: "Direct touches are off. Choose Reconnect to use saved access."
+        case .timeout, .transport: "Connection interrupted. Keep Tactile open and choose Reconnect."
+        default: connectionHint(reason)
+        }
     }
 
     static func connectionHint(_ reason: DirectEnd) -> String {
@@ -136,11 +153,19 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         case .timeout: "Connection expired. Choose this app again."
         case .rejected: "Lift all fingers and check the touch settings."
         case .stopped: "Stopped. Lift all fingers."
+        case .firstTouch: "Tap a blank spot on the touchscreen once, lift, then try again."
+        case .outside, .leftControls: endHint(reason)
         }
     }
 
     @objc private func setup() {
         guard setupTask == nil, toggle.title != "Stop" else { return }
+        scheduledReturn?.cancel()
+        if recovery.offersReconnect {
+            recovery.userStarted()
+            resume()
+            return
+        }
         directLog.notice("Set Up Multi-Touch pressed")
         label.stringValue = "Checking Tactile…"
         setupButton.isEnabled = false
@@ -182,7 +207,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
                 return
             }
             directLog.notice("Setup explanation accepted")
-            self.stoppedByButton = false
+            self.recovery.userStarted()
             do {
                 if state == .ready && DirectInstallation.isRunning {
                     self.request()
@@ -216,7 +241,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     private func request() {
         requestOnReturn = false
         silent = false
-        stoppedByButton = false
+        recovery.userStarted()
         requestingApproval = true
         do { try client.requestAccess(in: tracks) }
         catch {
@@ -226,23 +251,49 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidBecomeActive(_ notification: Notification) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.setupTask == nil, NSApp.isActive,
-                  self.toggle.title != "Stop", !self.stoppedByButton else { return }
+        scheduleReturn()
+    }
+
+    @objc private func workspaceActivated(_ note: Notification) {
+        let current = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        if current?.processIdentifier == getpid() { scheduleReturn() }
+    }
+
+    public func windowDidBecomeKey(_ notification: Notification) { scheduleReturn() }
+    public func windowDidEndLiveResize(_ notification: Notification) { scheduleReturn() }
+    public func windowDidMove(_ notification: Notification) { scheduleReturn() }
+    public func windowDidDeminiaturize(_ notification: Notification) { scheduleReturn() }
+
+    private func scheduleReturn() {
+        scheduledReturn?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.setupTask == nil, NSApp.isActive, self.window.isKeyWindow,
+                  self.window.attachedSheet == nil, !self.window.inLiveResize,
+                  self.recovery.canReturn, self.toggle.title != "Stop" else { return }
             if self.requestOnReturn {
-                if self.window.isKeyWindow { self.request() }
+                self.request()
                 return
             }
             guard DirectInstallation.isRunning else { return }
-            self.silent = true
-            do { try self.client.resumeIfAllowed(in: self.tracks) }
-            catch { self.silent = false }
+            self.resume()
+        }
+        scheduledReturn = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
+    }
+
+    private func resume() {
+        silent = true
+        do { try client.resumeIfAllowed(in: tracks) }
+        catch {
+            silent = false
+            label.stringValue = Self.resumeHint(error as? DirectEnd ?? .transport)
         }
     }
 
     @objc private func connect() {
-        if toggle.title == "Stop" { stoppedByButton = true; client.stop(); return }
-        stoppedByButton = false
+        scheduledReturn?.cancel()
+        if toggle.title == "Stop" { client.stop(); return }
+        recovery.userStarted()
         directLog.notice("Manual grant action received")
         do { try client.start(in: tracks) }
         catch {
@@ -253,7 +304,37 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    public func applicationWillTerminate(_ notification: Notification) { setupTask?.cancel(); client.stop() }
+    public func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        scheduledReturn?.cancel()
+        setupTask?.cancel()
+        client.stop()
+    }
+}
+
+/// Never replay a drag, prompt on activation or loop on a refusal.
+struct SliderRecovery {
+    private(set) var offersReconnect = false
+    private(set) var canReturn = true
+    private var retry = false
+    private var retried = false
+    var button: String { offersReconnect ? "Reconnect" : "Set Up Multi-Touch" }
+
+    mutating func userStarted() { self = Self() }
+    mutating func connected() { self = Self() }
+
+    mutating func ended(_ reason: DirectEnd, silent: Bool) {
+        canReturn = reason != .stopped
+        offersReconnect = reason != .rejected && reason != .invalid && reason != .firstTouch
+        retry = !retried && (reason == .leftControls || (silent && reason == .busy))
+    }
+
+    mutating func consumeRetry() -> Bool {
+        guard retry else { return false }
+        retry = false
+        retried = true
+        return true
+    }
 }
 
 // Observe this window only. No global input monitor or event data.

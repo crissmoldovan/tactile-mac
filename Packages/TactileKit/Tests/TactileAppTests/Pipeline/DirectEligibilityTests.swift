@@ -74,6 +74,16 @@ final class DirectEligibilityTests: XCTestCase {
         }
     }
 
+    func testReturnWaitsForDesktopGestureButStillRefusesIneligibleWindow() {
+        XCTAssertEqual(DirectHandoff.evaluate(idle: false, elapsed: 1.012, automatic: true) {
+            XCTFail("No registration during a gesture")
+            return nil
+        }, .waiting)
+        XCTAssertEqual(DirectHandoff.evaluate(idle: true, elapsed: 2.1, automatic: true) { nil }, .ready)
+        XCTAssertEqual(DirectHandoff.evaluate(idle: true, elapsed: 2.1, automatic: true) { .focus }, .refused(.focus))
+        XCTAssertEqual(DirectHandoff.evaluate(idle: false, elapsed: 4, automatic: true) { nil }, .refused(.busy))
+    }
+
     func testPickerExplainsFirstTouchBeforeGrant() throws {
         let h = try ModelHarness(settings: D.settings)
         defer { h.cleanUp() }
@@ -83,6 +93,7 @@ final class DirectEligibilityTests: XCTestCase {
         let access = DirectAccess()
         access.model = h.model
         XCTAssertNil(h.model.directPipeline(for: D.ilitekID))
+        XCTAssertTrue(h.model.needsFirstDirectTouch(on: D.hdmi.displayID))
         access.choose(D.ilitekID)
         XCTAssertTrue(access.message.hasPrefix("Tap this touchscreen once"))
         XCTAssertNil(access.selected)
@@ -141,7 +152,7 @@ final class DirectEligibilityTests: XCTestCase {
         XCTAssertEqual(reason([]), .focus)
         XCTAssertEqual(reason([row(7, 43, rect)]), .geometry)
         XCTAssertEqual(reason([row(7, 42, rect.offsetBy(dx: 1, dy: 0))]), .geometry)
-        XCTAssertEqual(reason([target], [.zero]), .geometry)
+        XCTAssertEqual(reason([target], [.zero]), .outside)
         XCTAssertNil(reason([row(5, 6, CGRect(x: -1000, y: -50, width: 20, height: 10)), target]))
         for pid in [42, 44] {
             XCTAssertEqual(reason([row(8, pid, rect.insetBy(dx: 200, dy: 200)), target]), .covered)

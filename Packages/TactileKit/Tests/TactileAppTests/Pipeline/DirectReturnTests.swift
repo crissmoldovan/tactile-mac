@@ -106,6 +106,29 @@ final class DirectReturnTests: XCTestCase {
         XCTAssertTrue(SliderPanel.resumeHint(.geometry).contains("paired display"))
         XCTAssertTrue(SliderPanel.resumeHint(.device).contains("touch settings"))
         XCTAssertTrue(SliderPanel.resumeHint(.rejected).contains("Set Up Multi-Touch"))
-        XCTAssertTrue(SliderPanel.resumeHint(.transport).contains("Tactile is running"))
+        XCTAssertTrue(SliderPanel.resumeHint(.transport).contains("Reconnect"))
+        XCTAssertTrue(SliderPanel.endHint(.geometry).contains("paired display"))
+        XCTAssertTrue(DirectAccess.endHint(.geometry).contains("paired display"))
+        XCTAssertTrue(SliderPanel.endHint(.outside).contains("outside"))
+        XCTAssertTrue(SliderPanel.setupHint(.firstTouch).contains("Tap"))
+    }
+
+    func testRecoveryIsBoundedAndNeverRestartsAfterAnExplicitStop() {
+        var state = SliderRecovery()
+        for reason in [DirectEnd.leftControls, .busy] {
+            state.connected()
+            state.ended(reason, silent: reason == .busy)
+            XCTAssertEqual(state.button, "Reconnect")
+            XCTAssertTrue(state.consumeRetry())
+            state.ended(.busy, silent: true)
+            XCTAssertFalse(state.consumeRetry())
+        }
+        for reason in [DirectEnd.stopped, .rejected, .outside, .device, .invalid] {
+            state.connected()
+            state.ended(reason, silent: true)
+            XCTAssertFalse(state.consumeRetry())
+            if reason == .stopped { XCTAssertFalse(state.canReturn) }
+            if reason == .rejected { XCTAssertEqual(state.button, "Set Up Multi-Touch") }
+        }
     }
 }
