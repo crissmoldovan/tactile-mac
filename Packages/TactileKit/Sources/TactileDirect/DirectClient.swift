@@ -79,13 +79,40 @@ public enum DirectStatus: Equatable, Sendable {
 struct DirectActivation {
     enum Decision: Equatable { case wait, connect, cancel }
     private var readySince: TimeInterval?
+    private var sawActive = false
+    private var holdingPointer = false
+    private var deadline: TimeInterval = 1.5
     private var finished = false
 
     mutating func check(elapsed: TimeInterval, active: Bool, key: Bool, visible: Bool,
                         frontmost: Bool, pointerDown: Bool = false) -> Decision {
-        guard !finished, active, elapsed >= 0, elapsed < 1.5 else {
+        guard !finished, elapsed >= 0, elapsed < 30 else {
             finished = true
             return .cancel
+        }
+        // Only tolerate a late initial activation. A real resignation ends
+        // this attempt immediately, even inside the first 100 ms.
+        if !active && !sawActive && elapsed < 0.1 { return .wait }
+        guard active, holdingPointer || elapsed < deadline else {
+            finished = true
+            return .cancel
+        }
+        sawActive = true
+        // No move notification is guaranteed at mouse-up. Keep this same
+        // unsent attempt alive during a foreground title-bar drag, then
+        // require a new stable window after release. Never extend a lost key.
+        if pointerDown && key && visible && frontmost {
+            holdingPointer = true
+            readySince = nil
+            return .wait
+        }
+        if holdingPointer {
+            holdingPointer = false
+            guard key, frontmost, visible else {
+                finished = true
+                return .cancel
+            }
+            deadline = elapsed + 1.5
         }
         guard key, visible, frontmost, !pointerDown else {
             readySince = nil
@@ -133,7 +160,8 @@ public final class DirectClient {
     }
 
     /// Call once on foreground activation. The window has up to 1.5 seconds
-    /// to settle. Completion arrives through onStatus. Never prompts or installs.
+    /// to settle after pointer release, with a 30 s ceiling for a held drag.
+    /// Completion arrives through onStatus. Never prompts or installs.
     public func resumeIfAllowed(in view: NSView) throws {
         try awaitWindow(in: view, interactive: false)
     }

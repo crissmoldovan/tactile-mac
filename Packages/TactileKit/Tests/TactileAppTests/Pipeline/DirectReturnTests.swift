@@ -45,6 +45,52 @@ final class DirectReturnTests: XCTestCase {
         XCTAssertEqual(activation.check(elapsed: 0.86, active: true, key: true, visible: true, frontmost: true), .connect)
     }
 
+    func testLongDragNeedsNoExtraWindowMoveAfterMouseUp() {
+        var activation = DirectActivation()
+        for ms in stride(from: 0, through: 4100, by: 25) {
+            XCTAssertEqual(activation.check(elapsed: Double(ms) / 1000, active: true, key: true,
+                                             visible: true, frontmost: true, pointerDown: ms < 4100), .wait)
+        }
+        XCTAssertEqual(activation.check(elapsed: 4.14, active: true, key: true, visible: true, frontmost: true), .wait)
+        XCTAssertEqual(activation.check(elapsed: 4.16, active: true, key: true, visible: true, frontmost: true), .connect)
+        XCTAssertEqual(activation.check(elapsed: 4.2, active: true, key: true, visible: true, frontmost: true), .cancel)
+    }
+
+    func testHeldPointerNeverOutlivesFocusOrOverallDeadline() {
+        for loss in 0..<4 {
+            var activation = DirectActivation()
+            XCTAssertEqual(activation.check(elapsed: 0, active: true, key: true, visible: true,
+                                             frontmost: true, pointerDown: true), .wait)
+            XCTAssertEqual(activation.check(elapsed: loss == 3 ? 30 : 2, active: loss != 0, key: loss != 1,
+                                             visible: true, frontmost: loss != 2, pointerDown: true), .cancel)
+            XCTAssertEqual(activation.check(elapsed: 30.1, active: true, key: true,
+                                             visible: true, frontmost: true), .cancel)
+        }
+    }
+
+    func testOnlyInitialActivationCanBeLate() {
+        var activation = DirectActivation()
+        XCTAssertEqual(activation.check(elapsed: 0, active: false, key: true, visible: true, frontmost: false), .wait)
+        XCTAssertEqual(activation.check(elapsed: 0.06, active: true, key: true, visible: true, frontmost: true), .wait)
+        var resigned = activation
+        XCTAssertEqual(resigned.check(elapsed: 0.08, active: false, key: true, visible: true, frontmost: true), .cancel)
+        XCTAssertEqual(activation.check(elapsed: 0.12, active: true, key: true, visible: true, frontmost: true), .connect)
+        var inactive = DirectActivation()
+        XCTAssertEqual(inactive.check(elapsed: 0.1, active: false, key: true, visible: true, frontmost: true), .cancel)
+    }
+
+    func testUnknownEndAfterConnectionOffersNeutralRecovery() {
+        var state = SliderRecovery()
+        state.connected()
+        XCTAssertTrue(SliderPanel.endHint(.invalid, wasConnected: state.wasConnected).contains("Reconnect"))
+        state.ended(.invalid, silent: false)
+        XCTAssertEqual(state.button, "Reconnect")
+        XCTAssertFalse(state.wasConnected)
+        state.ended(.invalid, silent: true)
+        XCTAssertEqual(state.button, "Set Up Multi-Touch")
+        XCTAssertTrue(SliderPanel.endHint(.invalid).contains("verify"))
+    }
+
     func testFiftyReturnsWithOneRememberedApprovalAndFreshCaptures() throws {
         let scope = DirectApproval(identifier: "org.example.Sliders", team: "ABCDE12345",
                                    signature: Data(repeating: 1, count: 20),

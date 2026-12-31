@@ -50,10 +50,11 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
             self.toggle.title = Self.manualTitle
             self.toggle.toolTip = Self.manualHint
             self.setupButton.isEnabled = true
+            let wasConnected = self.recovery.wasConnected
             self.recovery.ended(reason, silent: self.silent)
             self.setupButton.title = self.recovery.button
             self.label.stringValue = self.silent ? Self.resumeHint(reason)
-                : self.requestingApproval ? Self.setupHint(reason) : Self.endHint(reason)
+                : self.requestingApproval ? Self.setupHint(reason) : Self.endHint(reason, wasConnected: wasConnected)
             self.requestingApproval = false
             self.silent = false
             if self.recovery.consumeRetry() { self.scheduleReturn() }
@@ -127,8 +128,9 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
-    static func endHint(_ reason: DirectEnd) -> String {
+    static func endHint(_ reason: DirectEnd, wasConnected: Bool = false) -> String {
         switch reason {
+        case .invalid where wasConnected: "Connection ended. Choose Reconnect."
         case .focus: "Paused. Return to this window or choose Reconnect to use saved access."
         case .busy: "The gesture took too long to finish. Lift your fingers and choose Reconnect."
         case .device: "Check the display and touch settings in Tactile."
@@ -267,10 +269,11 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func scheduleReturn() {
         scheduledReturn?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.setupTask == nil, NSApp.isActive, self.window.isKeyWindow,
+            guard let self, self.setupTask == nil, self.window.isKeyWindow,
                   self.window.attachedSheet == nil, !self.window.inLiveResize,
                   self.recovery.canReturn, self.toggle.title != "Stop" else { return }
             if self.requestOnReturn {
+                guard NSApp.isActive else { return }
                 self.request()
                 return
             }
@@ -314,6 +317,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
 
 /// Never replay a drag, prompt on activation or loop on a refusal.
 struct SliderRecovery {
+    private(set) var wasConnected = false
     private(set) var offersReconnect = false
     private(set) var canReturn = true
     private var retry = false
@@ -321,11 +325,15 @@ struct SliderRecovery {
     var button: String { offersReconnect ? "Reconnect" : "Set Up Multi-Touch" }
 
     mutating func userStarted() { self = Self() }
-    mutating func connected() { self = Self() }
+    mutating func connected() {
+        self = Self()
+        wasConnected = true
+    }
 
     mutating func ended(_ reason: DirectEnd, silent: Bool) {
         canReturn = reason != .stopped
-        offersReconnect = reason != .rejected && reason != .invalid && reason != .firstTouch
+        offersReconnect = reason != .rejected && (reason != .invalid || wasConnected) && reason != .firstTouch
+        wasConnected = false
         retry = !retried && (reason == .leftControls || (silent && reason == .busy))
     }
 
