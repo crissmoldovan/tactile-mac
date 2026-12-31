@@ -95,11 +95,14 @@ struct ApprovalActivation {
 /// frontmost PID agree. Wait locally, without sending speculative requests.
 struct DirectActivation {
     enum Decision: Equatable { case wait, connect, cancel }
+    let automatic: Bool
     private var readySince: TimeInterval?
     private var sawActive = false
     private var holdingPointer = false
     private var deadline: TimeInterval = 1.5
     private var finished = false
+
+    init(automatic: Bool = false) { self.automatic = automatic }
 
     mutating func check(elapsed: TimeInterval, active: Bool, key: Bool, visible: Bool,
                         frontmost: Bool, pointerDown: Bool = false) -> Decision {
@@ -110,6 +113,12 @@ struct DirectActivation {
         // Only tolerate a late initial activation. A real resignation ends
         // this attempt immediately, even inside the first 100 ms.
         if !active && !sawActive && elapsed < 0.1 { return .wait }
+        // A newly key window can precede the workspace's foreground PID by
+        // several seconds. Keep waiting locally only on a silent return.
+        // Never extend a held drag through focus loss or restart a deadline.
+        if automatic, !holdingPointer, active, key, visible, !frontmost, elapsed < deadline {
+            deadline = max(deadline, 5)
+        }
         guard active, holdingPointer || elapsed < deadline else {
             finished = true
             return .cancel
@@ -176,8 +185,8 @@ public final class DirectClient {
         try awaitWindow(in: view, interactive: true)
     }
 
-    /// Call once on foreground activation. The window has up to 1.5 seconds
-    /// to settle after pointer release, with a 30 s ceiling for a held drag.
+    /// Call once on foreground activation. Allow 1.5 seconds to settle,
+    /// up to 5 seconds for delayed workspace activation, or 30 s for a held drag.
     /// Completion arrives through onStatus. Never prompts or installs.
     public func resumeIfAllowed(in view: NSView) throws {
         try awaitWindow(in: view, interactive: false)
@@ -201,7 +210,7 @@ public final class DirectClient {
             })
         }
         pendingResume = Task { [weak self, weak view, weak window] in
-            var activation = DirectActivation()
+            var activation = DirectActivation(automatic: !interactive)
             while !Task.isCancelled {
                 guard let window, let view, view.window === window,
                       !window.isMiniaturized, window.attachedSheet == nil else {

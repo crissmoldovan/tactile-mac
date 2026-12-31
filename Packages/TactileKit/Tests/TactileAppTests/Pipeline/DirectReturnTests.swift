@@ -9,6 +9,51 @@ import TactileScreens
 /// windows, signed peers, hardware or Keychain entries are involved.
 @MainActor
 final class DirectReturnTests: XCTestCase {
+    func testColdProbeDisconnectLeavesSetupAvailableButLiveReturnKeepsSavedAccess() {
+        var state = SliderRecovery()
+        state.ended(.transport, silent: true)
+        XCTAssertEqual(state.button, "Set Up Multi-Touch")
+        XCTAssertFalse(state.consumeRetry())
+        state.connected()
+        state.ended(.focus, silent: false)
+        XCTAssertTrue(state.awaitingFocus)
+        state.ended(.transport, silent: true)
+        XCTAssertFalse(state.awaitingFocus)
+        XCTAssertEqual(state.button, "Reconnect")
+    }
+
+    func testSilentReturnWaitsForLateWorkspaceEvenAfterWindowBecomesKey() {
+        var activation = DirectActivation(automatic: true)
+        for t in [0.0, 0.1, 1.49, 1.62, 2.0, 3.8] {
+            XCTAssertEqual(activation.check(elapsed: t, active: true, key: true,
+                visible: true, frontmost: false), .wait)
+        }
+        var neverFront = activation
+        var switched = activation
+        XCTAssertEqual(neverFront.check(elapsed: 5, active: true, key: true,
+            visible: true, frontmost: false), .cancel)
+        XCTAssertEqual(switched.check(elapsed: 3.81, active: false, key: true,
+            visible: true, frontmost: false), .cancel)
+        XCTAssertEqual(switched.check(elapsed: 3.9, active: true, key: true,
+            visible: true, frontmost: true), .cancel)
+        for t in [3.81, 3.85] {
+            XCTAssertEqual(activation.check(elapsed: t, active: true, key: true,
+                visible: true, frontmost: true), .wait)
+        }
+        XCTAssertEqual(activation.check(elapsed: 3.87, active: true, key: true,
+            visible: true, frontmost: true), .connect)
+    }
+
+    func testInteractiveSetupAndNonKeyWindowsKeepShortDeadline() {
+        for automatic in [false, true] {
+            var activation = DirectActivation(automatic: automatic)
+            XCTAssertEqual(activation.check(elapsed: 0, active: true, key: !automatic,
+                visible: true, frontmost: false), .wait)
+            XCTAssertEqual(activation.check(elapsed: 1.51, active: true, key: !automatic,
+                visible: true, frontmost: false), .cancel)
+        }
+    }
+
     func testVisibleInactiveApprovalGetsOneForegroundHandoffBeforeArming() throws {
         var wire = Wire()
         let packets = try wire.append(Wire.encode(.presentingApproval))

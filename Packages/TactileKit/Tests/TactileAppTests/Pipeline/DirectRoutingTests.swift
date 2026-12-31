@@ -31,6 +31,7 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertFalse(retry.isCancelled)
         XCTAssertEqual(panel.toggle.title, "Stop")
         XCTAssertTrue(panel.statusText.contains("Stop"))
+        XCTAssertTrue(panel.setupButton.isHidden)
         XCTAssertTrue(panel.toggle.isEnabled)
         XCTAssertFalse(panel.setupButton.isEnabled)
         panel.toggle.performClick(nil)
@@ -39,6 +40,7 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertEqual(panel.statusText, SliderPanel.endHint(.stopped))
         XCTAssertEqual(panel.toggle.title, "Use Manual Grant")
         XCTAssertEqual(panel.setupButton.title, "Reconnect")
+        XCTAssertFalse(panel.setupButton.isHidden)
         XCTAssertTrue(panel.setupButton.isEnabled)
         panel.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
         panel.windowDidMove(moved)
@@ -58,23 +60,74 @@ final class DirectRoutingTests: XCTestCase {
             XCTAssertTrue(retry.isCancelled)
             XCTAssertNil(panel.scheduledReturn)
             XCTAssertEqual(panel.statusText, SliderPanel.endHint(.focus))
-            XCTAssertTrue(panel.setupButton.isEnabled)
+            XCTAssertTrue(panel.setupButton.isHidden)
+            XCTAssertEqual(panel.toggle.title, "Stop")
             panel.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
             XCTAssertNotNil(panel.scheduledReturn)
             panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
         }
     }
 
-    func testDelayedReturnToHiddenWindowClearsStopWithoutOpeningAChannel() throws {
+    func testDelayedReturnToHiddenWindowKeepsStopWithoutOpeningAChannel() throws {
         let panel = try interruptedPanel()
         defer { panel.toggle.window?.close() }
         let retry = try XCTUnwrap(panel.scheduledReturn)
         defer { retry.cancel() }
         retry.perform()
         XCTAssertNil(panel.scheduledReturn)
-        XCTAssertEqual(panel.toggle.title, "Use Manual Grant")
+        XCTAssertEqual(panel.toggle.title, "Stop")
         XCTAssertEqual(panel.statusText, SliderPanel.endHint(.focus))
+        XCTAssertTrue(panel.setupButton.isHidden)
+    }
+
+    func testFirstSliderPressAfterFocusLossOnlySchedulesReturnAndRespectsStop() throws {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        let surface = panel.prepareSliderLayout()
+        let window = try XCTUnwrap(surface.window)
+        defer { window.close() }
+        let press = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        XCTAssertTrue(surface.acceptsFirstMouse(for: press))
+        panel.handle(.connecting)
+        panel.handle(.ready(DirectSource(touchscreen: UUID(), display: 7)))
+        panel.handle(.ended(.focus))
+        for _ in 0..<4 {
+            XCTAssertTrue(panel.setupButton.isHidden)
+            XCTAssertEqual(panel.toggle.title, "Stop")
+            XCTAssertEqual(panel.statusText, "Tap a slider to return, then drag.")
+            XCTAssertNil(panel.scheduledReturn)
+            surface.mouseDown(with: press)
+            let work = try XCTUnwrap(panel.scheduledReturn)
+            XCTAssertFalse(window.isVisible)
+            panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+            XCTAssertTrue(work.isCancelled)
+        }
+        surface.mouseDown(with: press)
+        let pending = try XCTUnwrap(panel.scheduledReturn)
+        panel.toggle.performClick(nil)
+        XCTAssertTrue(pending.isCancelled)
+        XCTAssertEqual(panel.statusText, SliderPanel.endHint(.stopped))
+        XCTAssertEqual(panel.setupButton.title, "Reconnect")
+        XCTAssertFalse(panel.setupButton.isHidden)
+        surface.mouseDown(with: press)
+        panel.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        XCTAssertNil(panel.scheduledReturn)
+    }
+
+    func testExpiredAccessAfterFocusLossReturnsToExplicitSetup() {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        panel.handle(.connecting)
+        panel.handle(.ready(DirectSource(touchscreen: UUID(), display: 7)))
+        panel.handle(.ended(.focus))
+        panel.handle(.connecting)
+        panel.handle(.ended(.rejected))
         XCTAssertTrue(panel.setupButton.isEnabled)
+        XCTAssertFalse(panel.setupButton.isHidden)
+        XCTAssertEqual(panel.setupButton.title, "Set Up Multi-Touch")
+        XCTAssertNil(panel.scheduledReturn)
     }
 
     func testSliderSurfaceIsFullyVisibleInUnpresentedLayout() throws {
@@ -144,8 +197,11 @@ final class DirectRoutingTests: XCTestCase {
     }
 
     func testSetupExplainsDismissalWithoutSuggestingAManualGrant() {
-        XCTAssertTrue(SliderPanel.endHint(.focus).contains("Return to this window"))
-        XCTAssertFalse(SliderPanel.endHint(.focus).contains("Lift"))
+        for hint in [SliderPanel.endHint(.focus), SliderPanel.resumeHint(.focus), DirectAccess.endHint(.focus)] {
+            XCTAssertFalse(hint.contains("Paused"))
+            XCTAssertFalse(hint.contains("Reconnect"))
+            XCTAssertFalse(hint.contains("Lift"))
+        }
         for reason in [DirectEnd.rejected, .focus, .timeout] {
             let hint = SliderPanel.setupHint(reason)
             XCTAssertTrue(hint.contains("one minute"))

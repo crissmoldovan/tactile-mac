@@ -17,12 +17,14 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var requestingApproval = false
     private var recovery = SliderRecovery()
     private(set) var scheduledReturn: DispatchWorkItem?
-    private enum Connection { case idle, waitingToRetry, running }
+    // Standby keeps the operator's intent, never a background input channel.
+    private enum Connection { case idle, standby, waitingToRetry, running }
     private var connection: Connection = .idle {
         didSet {
             toggle.title = connection == .idle ? Self.manualTitle : "Stop"
             toggle.toolTip = connection == .idle ? Self.manualHint : nil
             setupButton.isEnabled = connection == .idle && setupTask == nil
+            setupButton.isHidden = connection != .idle
         }
     }
     var statusText: String { label.stringValue }
@@ -40,7 +42,9 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .connecting:
             connection = .running
             if self.silent {
-                self.label.stringValue = "Reconnecting… Finish your current gesture."
+                if !recovery.awaitingFocus {
+                    label.stringValue = "Checking saved access…"
+                }
                 return
             }
             self.label.stringValue = self.requestingApproval
@@ -54,12 +58,16 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .ended(let reason):
             self.tracks.bank.reset()
             self.tracks.needsDisplay = true
-            connection = .idle
             let wasConnected = self.recovery.wasConnected
             self.recovery.ended(reason, silent: self.silent)
+            connection = recovery.awaitingFocus ? .standby : .idle
             self.setupButton.title = self.recovery.button
-            self.label.stringValue = self.silent ? Self.resumeHint(reason)
-                : self.requestingApproval ? Self.setupHint(reason) : Self.endHint(reason, wasConnected: wasConnected)
+            if reason == .transport && silent && !recovery.offersReconnect {
+                label.stringValue = "Tap this screen once, then choose Set Up Multi-Touch."
+            } else {
+                label.stringValue = silent ? Self.resumeHint(reason)
+                    : requestingApproval ? Self.setupHint(reason) : Self.endHint(reason, wasConnected: wasConnected)
+            }
             self.requestingApproval = false
             self.silent = false
             if recovery.consumeRetry() {
@@ -88,6 +96,16 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     func prepareSliderLayout() -> NSView {
+        tracks.onPress = { [weak self] in
+            guard let self, self.connection == .standby, self.window.attachedSheet == nil else { return }
+            // Only a local press may request activation. Never turn it
+            // into a slider change or a new request for permission.
+            if self.window.isVisible {
+                NSApp.activate()
+                self.window.makeKeyAndOrderFront(nil)
+            }
+            self.scheduleReturn()
+        }
         window.title = "Independent sliders"
         window.isReleasedWhenClosed = false
         window.contentMinSize = CGSize(width: 520, height: 360)
@@ -141,7 +159,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     static func endHint(_ reason: DirectEnd, wasConnected: Bool = false) -> String {
         switch reason {
         case .invalid where wasConnected: "Connection ended. Choose Reconnect."
-        case .focus: "Paused. Return to this window or choose Reconnect to use saved access."
+        case .focus: "Tap a slider to return, then drag."
         case .busy: "The gesture took too long to finish. Lift your fingers and choose Reconnect."
         case .device: "Check the display and touch settings in Tactile."
         case .covered: connectionHint(reason)
@@ -312,7 +330,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
                 return
             }
             guard DirectInstallation.isRunning else {
-                self.cancelReturn(.transport)
+                if self.connection == .standby { self.handle(.ended(.transport)) }
+                else { self.cancelReturn(.transport) }
                 return
             }
             self.resume()
@@ -325,7 +344,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         silent = true
         do { try client.resumeIfAllowed(in: tracks) }
         catch {
-            if connection == .waitingToRetry {
+            if connection == .waitingToRetry || connection == .standby {
                 handle(.ended(error as? DirectEnd ?? .transport))
                 return
             }
@@ -337,6 +356,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func connect() {
         let previous = connection
         cancelReturn(.stopped)
+        if previous == .standby { handle(.ended(.stopped)); return }
         if previous == .waitingToRetry { return }
         if previous == .running { client.stop(); return }
         recovery.userStarted()
@@ -361,6 +381,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
 /// Never replay a drag, prompt on activation or loop on a refusal.
 struct SliderRecovery {
     private(set) var wasConnected = false
+    private(set) var awaitingFocus = false
     private(set) var offersReconnect = false
     private(set) var canReturn = true
     private var retry = false
@@ -375,6 +396,7 @@ struct SliderRecovery {
     mutating func connected(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         // A brief ready/timeout cycle must not replenish the retry budget.
         readyAt = now
+        awaitingFocus = false
         recoveringTimeout = false
         retry = false
         retried = false
@@ -392,6 +414,8 @@ struct SliderRecovery {
         retry = !retried && (reason == .leftControls || (silent && reason == .busy))
         // Only a previously open session or its own silent retry can recover.
         // Never repeat an approval prompt, a refusal, or an explicit Stop.
+        let returning = wasConnected || awaitingFocus || recoveringTimeout || retried
+        awaitingFocus = reason == .focus && returning
         let continuing = recoveringTimeout && silent
         recoveringTimeout = false
         if reason == .timeout, wasConnected || continuing,
@@ -406,7 +430,14 @@ struct SliderRecovery {
             retry = true
         }
         canReturn = reason != .stopped
-        offersReconnect = reason != .rejected && (reason != .invalid || wasConnected) && reason != .firstTouch
+        switch reason {
+        case .focus, .rejected, .firstTouch: offersReconnect = false
+        case .invalid: offersReconnect = wasConnected
+        // A cold silent probe may lose the driver's final first-touch
+        // refusal when the socket closes. Keep explicit setup reachable.
+        case .transport: offersReconnect = !silent || returning
+        default: offersReconnect = true
+        }
         wasConnected = false
     }
 
@@ -458,6 +489,13 @@ private final class ConnectButton: NSButton {
 @MainActor
 private final class Tracks: NSView {
     var bank = SliderBank(count: 4)
+    var onPress: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        onPress?()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let width = bounds.width / CGFloat(bank.levels.count)

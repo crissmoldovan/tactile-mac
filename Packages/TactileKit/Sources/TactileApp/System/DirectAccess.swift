@@ -277,7 +277,7 @@ final class DirectAccess {
         case .geometry: "Move the entire control window onto the paired display."
         case .outside: "A touch started outside the controls. Return to the app to reconnect."
         case .leftControls: "A finger left the controls. Lift your fingers before the next drag."
-        case .focus: "Paused while another window is in front."
+        case .focus: "Saved access works when the app is in front."
         case .stopped: "Direct touches are off."
         case .covered: "Move overlapping windows away from the controls."
         case .firstTouch: "Tap the touchscreen once and lift your finger."
