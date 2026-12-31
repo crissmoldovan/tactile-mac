@@ -82,12 +82,12 @@ struct DirectActivation {
     private var finished = false
 
     mutating func check(elapsed: TimeInterval, active: Bool, key: Bool, visible: Bool,
-                        frontmost: Bool) -> Decision {
+                        frontmost: Bool, pointerDown: Bool = false) -> Decision {
         guard !finished, active, elapsed >= 0, elapsed < 1.5 else {
             finished = true
             return .cancel
         }
-        guard key, visible, frontmost else {
+        guard key, visible, frontmost, !pointerDown else {
             readySince = nil
             return .wait
         }
@@ -140,7 +140,9 @@ public final class DirectClient {
 
     private func awaitWindow(in view: NSView, interactive: Bool) throws {
         guard channel == nil, pendingResume == nil else { throw DirectEnd.busy }
-        guard let window = view.window, NSApp.isActive, !window.isMiniaturized,
+        // An automatic activation notification may precede AppKit's state
+        // update. Check it on the next main turn and on every sample below.
+        guard let window = view.window, (!interactive || NSApp.isActive), !window.isMiniaturized,
               window.attachedSheet == nil else { throw DirectEnd.focus }
         let began = ProcessInfo.processInfo.systemUptime
         let center = NotificationCenter.default
@@ -165,7 +167,8 @@ public final class DirectClient {
                     elapsed: ProcessInfo.processInfo.systemUptime - began,
                     active: NSApp.isActive, key: window.isKeyWindow,
                     visible: window.isVisible && window.occlusionState.contains(.visible),
-                    frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid())
+                    frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
+                    pointerDown: !interactive && NSEvent.pressedMouseButtons != 0)
                 switch decision {
                 case .wait:
                     do { try await Task.sleep(for: .milliseconds(25)) } catch { return }

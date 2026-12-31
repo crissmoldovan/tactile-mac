@@ -15,6 +15,13 @@ public struct DirectPoint: Equatable, Codable, Sendable {
 public enum DirectEnd: String, Codable, Sendable, Error {
     case stopped, focus, covered, geometry, device, rejected, timeout, transport, invalid, busy
     case firstTouch, outside, leftControls
+
+    public init(from decoder: Decoder) throws {
+        // A newer peer can give a more specific reason for ending a session.
+        // Unknown strings still end it. Malformed payloads remain errors.
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = DirectEnd(rawValue: value) ?? .invalid
+    }
 }
 
 public enum DirectPhase: Equatable, Sendable {

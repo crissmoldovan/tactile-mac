@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import DirectSliderDemo
 @testable import TactileApp
@@ -8,6 +9,42 @@ import TactileScreens
 /// windows, signed peers, hardware or Keychain entries are involved.
 @MainActor
 final class DirectReturnTests: XCTestCase {
+    func testRealPendingClientCancelsOnceAcrossFiftyWindowReturns() async throws {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        let view = panel.prepareSliderLayout()
+        let window = try XCTUnwrap(view.window)
+        defer { window.close() }
+        var statuses: [DirectStatus] = []
+        let client = DirectClient(onBatch: { _ in XCTFail("No input before registration") },
+                                  onStatus: { statuses.append($0) })
+        for cycle in 0..<50 {
+            statuses.removeAll()
+            XCTAssertFalse(window.isVisible)
+            try client.resumeIfAllowed(in: view)
+            XCTAssertThrowsError(try client.resumeIfAllowed(in: view)) {
+                XCTAssertEqual($0 as? DirectEnd, .busy)
+            }
+            if cycle.isMultiple(of: 2) {
+                client.stop()
+            } else {
+                NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+            }
+            client.stop()
+            await Task.yield()
+            XCTAssertEqual(statuses, [.connecting, .ended(cycle.isMultiple(of: 2) ? .stopped : .focus)])
+        }
+    }
+
+    func testTitleBarDragDefersResumeUntilPointerReleaseAndStableWindow() {
+        var activation = DirectActivation()
+        for time in [0.0, 0.1, 0.3, 0.6, 0.8] {
+            XCTAssertEqual(activation.check(elapsed: time, active: true, key: true, visible: true,
+                                             frontmost: true, pointerDown: time < 0.8), .wait)
+        }
+        XCTAssertEqual(activation.check(elapsed: 0.86, active: true, key: true, visible: true, frontmost: true), .connect)
+    }
+
     func testFiftyReturnsWithOneRememberedApprovalAndFreshCaptures() throws {
         let scope = DirectApproval(identifier: "org.example.Sliders", team: "ABCDE12345",
                                    signature: Data(repeating: 1, count: 20),

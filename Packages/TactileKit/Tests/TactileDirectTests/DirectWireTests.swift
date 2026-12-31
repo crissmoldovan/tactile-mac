@@ -3,6 +3,18 @@ import XCTest
 @testable import TactileDirect
 
 final class DirectWireTests: XCTestCase {
+    func testUnknownEndReasonTerminatesWithoutLosingPrecedingPacket() throws {
+        let envelope = Data(#"{"version":1,"message":{"end":{"_0":"futureReason"}}}"#.utf8)
+        var wire = Wire()
+        var data = try Wire.encode(.heartbeat(7))
+        data.append(contentsOf: [0, 0, 0, UInt8(envelope.count)])
+        data.append(envelope)
+        let messages = try wire.append(data)
+        guard messages.count == 2, case .heartbeat(7) = messages[0],
+              case .end(.invalid) = messages[1] else { return XCTFail("Unknown end reason") }
+        XCTAssertThrowsError(try JSONDecoder().decode(DirectEnd.self, from: Data("7".utf8)))
+    }
+
     func testApprovalStallAllowanceEndsBeforeContacts() {
         var beat = DirectHeartbeat(setup: true, now: 1)
         XCTAssertTrue(beat.receive(1.1, at: 1.85))
