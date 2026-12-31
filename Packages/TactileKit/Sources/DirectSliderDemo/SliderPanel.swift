@@ -9,14 +9,16 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                   backing: .buffered, defer: false)
     private let tracks = Tracks()
-    private let label = NSTextField(labelWithString: "Off • Set up multi-touch, or connect with a manual grant.")
-    private lazy var setupButton = NSButton(title: "Set Up Multi-Touch", target: self, action: #selector(setup))
+    private let label = NSTextField(labelWithString: "Choose Set Up Multi-Touch to ask Tactile for access.")
+    private(set) lazy var setupButton = NSButton(title: "Set Up Multi-Touch", target: self, action: #selector(setup))
     private var setupTask: Task<Void, Never>?
     private var requestOnReturn = false
     private var silent = false
+    private var requestingApproval = false
     private var stoppedByButton = false
     var statusText: String { label.stringValue }
-    private(set) lazy var toggle: NSButton = ConnectButton(title: "Connect", target: self, action: #selector(connect))
+    private static let manualTitle = "Use Manual Grant"
+    private(set) lazy var toggle: NSButton = ConnectButton(title: SliderPanel.manualTitle, target: self, action: #selector(connect))
     private lazy var client: DirectClient = DirectClient(onBatch: { [weak self] batch in
         guard let self else { return }
         self.tracks.bank.apply(batch) { self.client.position(inView: $0) }
@@ -27,20 +29,29 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         switch status {
         case .connecting:
             self.toggle.title = "Stop"
+            self.toggle.toolTip = nil
             self.setupButton.isEnabled = false
-            self.label.stringValue = "Connecting… Check Tactile and lift your fingers."
+            self.label.stringValue = self.requestingApproval
+                ? "Look for Tactile’s approval on this screen. Stay in these two apps."
+                : "Connecting… Lift your fingers."
         case .ready:
+            self.requestingApproval = false
             self.silent = false
             self.label.stringValue = "Direct • Drag two or more tracks"
         case .ended(let reason):
             self.tracks.bank.reset()
             self.tracks.needsDisplay = true
-            self.toggle.title = "Connect"
+            self.toggle.title = Self.manualTitle
+            self.toggle.toolTip = Self.manualHint
             self.setupButton.isEnabled = true
-            self.label.stringValue = self.silent ? "Off • Set up multi-touch to connect." : Self.endHint(reason)
+            self.label.stringValue = self.silent ? "Choose Set Up Multi-Touch to ask Tactile for access."
+                : self.requestingApproval ? Self.setupHint(reason) : Self.endHint(reason)
+            self.requestingApproval = false
             self.silent = false
         }
     })
+
+    private static let manualHint = "Only for a one-session grant already made in Tactile Settings."
 
     public override init() { super.init() }
 
@@ -61,25 +72,37 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         window.contentView = content
         label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 2
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        toggle.toolTip = Self.manualHint
         for view in [label, toggle, setupButton, tracks] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            toggle.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
-            toggle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            setupButton.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            setupButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            toggle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            toggle.centerYAnchor.constraint(equalTo: setupButton.centerYAnchor),
             label.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            setupButton.trailingAnchor.constraint(equalTo: toggle.leadingAnchor, constant: -8),
-            setupButton.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
-            label.trailingAnchor.constraint(equalTo: setupButton.leadingAnchor, constant: -12),
-            label.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
+            label.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            label.topAnchor.constraint(equalTo: setupButton.bottomAnchor, constant: 6),
+            // Reserve two lines. Changing the status must never move registered controls.
+            label.heightAnchor.constraint(equalToConstant: 38),
             tracks.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             tracks.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            tracks.topAnchor.constraint(equalTo: toggle.bottomAnchor, constant: 18),
+            tracks.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 6),
             tracks.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24)
         ])
         return tracks
+    }
+
+    static func setupHint(_ reason: DirectEnd) -> String {
+        switch reason {
+        case .rejected: "Access wasn’t granted. Wait one minute, then choose Set Up Multi-Touch."
+        case .timeout, .focus: "Setup closed. Wait one minute, then try again without switching apps."
+        case .transport: "Check that Tactile is running, then choose Set Up Multi-Touch."
+        case .busy: "Finish the current request, then choose Set Up Multi-Touch."
+        default: connectionHint(reason)
+        }
     }
 
     static func endHint(_ reason: DirectEnd) -> String {
@@ -93,7 +116,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         switch reason {
         case .focus: "Bring the full slider window to the front."
         case .geometry: "Move this window fully onto the paired display."
-        case .transport: "Check the one-minute grant in Tactile."
+        case .transport: "No manual grant found. Choose Set Up Multi-Touch to request access."
         case .invalid: "Couldn’t verify the local Tactile connection."
         case .busy: "Already connected. Stop before reconnecting."
         case .covered: "Show all sliders. Move Settings or other windows aside."
@@ -106,6 +129,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
 
     @objc private func setup() {
         guard setupTask == nil, toggle.title != "Stop" else { return }
+        directLog.notice("Set Up Multi-Touch pressed")
+        label.stringValue = "Checking Tactile…"
         setupButton.isEnabled = false
         toggle.isEnabled = false
         setupTask = Task { [weak self] in
@@ -116,7 +141,11 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
                 self.setupButton.isEnabled = self.toggle.title != "Stop"
             }
             let state = await DirectInstallation.check()
-            guard !Task.isCancelled, self.window.isKeyWindow else { return }
+            guard !Task.isCancelled else { return }
+            guard self.window.isKeyWindow else {
+                self.label.stringValue = Self.connectionHint(.focus)
+                return
+            }
             let alert = NSAlert()
             alert.messageText = "Move several sliders at once"
             let intro = "Tactile lets each finger control a separate slider. You can still use a mouse without it.\n\n"
@@ -136,7 +165,11 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
             }
             alert.addButton(withTitle: "Not Now")
             guard await alert.beginSheetModal(for: self.window) == .alertFirstButtonReturn,
-                  !Task.isCancelled else { return }
+                  !Task.isCancelled else {
+                self.label.stringValue = "Setup cancelled. Choose Set Up Multi-Touch to try again."
+                return
+            }
+            directLog.notice("Setup explanation accepted")
             self.stoppedByButton = false
             do {
                 if state == .ready && DirectInstallation.isRunning {
@@ -170,8 +203,14 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
 
     private func request() {
         requestOnReturn = false
+        silent = false
+        stoppedByButton = false
+        requestingApproval = true
         do { try client.requestAccess(in: tracks) }
-        catch { label.stringValue = Self.connectionHint(error as? DirectEnd ?? .invalid) }
+        catch {
+            requestingApproval = false
+            label.stringValue = Self.setupHint(error as? DirectEnd ?? .invalid)
+        }
     }
 
     public func applicationDidBecomeActive(_ notification: Notification) {
@@ -189,7 +228,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     @objc private func connect() {
         if toggle.title == "Stop" { stoppedByButton = true; client.stop(); return }
         stoppedByButton = false
-        directLog.notice("Connect action received")
+        directLog.notice("Manual grant action received")
         do { try client.start(in: tracks) }
         catch {
             let reason = error as? DirectEnd ?? .invalid

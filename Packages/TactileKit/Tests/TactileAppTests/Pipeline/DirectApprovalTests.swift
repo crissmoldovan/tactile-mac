@@ -5,6 +5,35 @@ import TactileScreens
 @testable import TactileApp
 
 final class DirectApprovalTests: XCTestCase {
+    func testApprovalFollowsRequestingWindowOnAnotherScreen() {
+        let panel = CGSize(width: 500, height: 300)
+        for screen in [CGRect(x: -2000, y: -300, width: 2000, height: 1200),
+                       CGRect(x: 0, y: -1200, width: 2000, height: 1200),
+                       CGRect(x: 1800, y: 200, width: 2000, height: 1200)] {
+            let frame = CGRect(x: screen.minX, y: 1000 - screen.maxY, width: 2000, height: 1200)
+            let window = CGRect(x: screen.minX + 700, y: screen.minY + 100, width: 800, height: 400)
+            let app = DirectSurface(window: 12, display: 7, screen: screen, bounds: window,
+                                    region: window.insetBy(dx: 20, dy: 20), scale: 2)
+            XCTAssertEqual(ApprovalPlacement.origin(for: app, displayID: 7, frame: frame,
+                                                     visible: frame, size: panel),
+                           CGPoint(x: frame.minX + 850, y: frame.minY + 750))
+            XCTAssertNil(ApprovalPlacement.origin(for: app, displayID: 8, frame: frame,
+                                                  visible: frame, size: panel))
+        }
+    }
+
+    func testApprovalStaysClearOfMenuAndDockOrRefusesIfTooSmall() {
+        let frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let visible = CGRect(x: 60, y: 0, width: 1140, height: 770)
+        let small = CGRect(x: 60, y: 30, width: 200, height: 120)
+        let app = DirectSurface(window: 11, display: 1, screen: frame, bounds: small, region: small, scale: 1)
+        XCTAssertEqual(ApprovalPlacement.origin(for: app, displayID: 1, frame: frame,
+                                                 visible: visible, size: CGSize(width: 500, height: 300)),
+                       CGPoint(x: 60, y: 470))
+        XCTAssertNil(ApprovalPlacement.origin(for: app, displayID: 1, frame: frame,
+                                              visible: visible, size: CGSize(width: 500, height: 780)))
+    }
+
     @MainActor func testUnreadableApprovalsRequireExplicitResetAndRecheck() {
         let panel = DeskFixture.ilitekID
         let fixture = MemoryApprovals()

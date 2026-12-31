@@ -7,7 +7,7 @@ An application may request the individual fingers on **one paired touchscreen** 
 ## Operator contract
 
 1. Place an unobstructed app window entirely within the paired, unmirrored display. Enable multi-finger behaviour in Tactile. Use the touch interface with exclusive access. An unknown, mouse-only or ambiguous source cannot be granted. A newly connected device may need a touch and lift before the input source is known.
-2. Choose **Set Up Multi-Touch** in the app. Only Tactile can approve access. Check the signed identifier, team and display before choosing **Allow Once** or **Allow & Remember**. Declining leaves the pointer in use.
+2. Choose **Set Up Multi-Touch** in the app, then **Continue** in Direct Sliders. If approval is needed, Tactile opens **Tactile • Direct touches** over the requesting window on its paired display. Check the signed identifier, team and display before choosing **Allow Once** or **Allow & Remember**. Declining leaves the pointer in use.
 3. Keep the receiving window in front. Lift all fingers and wait for the ready callback. If setup, the gesture tester or a desktop gesture is using that panel, finish it first.
 4. To return to desktop input, disconnect in the receiving app or use **Stop direct touches**. Lift all fingers. A finger already on the glass must never acquire a different surface. Under **Settings → touchscreen → Direct touches**, **Forget App** also removes the saved approval.
 
@@ -31,19 +31,23 @@ You can remove an app’s approval in Settings even while the touchscreen is dis
 
 If a newer version saved approvals this version cannot read, try updating Tactile first. Only an unreadable record offers **Reset App Approvals** when forgetting a touchscreen. Confirming clears saved approvals for all touchscreens. Pairings and calibration remain intact. You can then retry forgetting the touchscreen. A locked Keychain requires unlocking and retrying.
 
-## If manual Connect does not start a session
+The SDK yields activation to the authenticated Tactile process for interactive setup only. Allow Tactile to take focus while the request is pending. Bring the original control window back on approval and keep its geometry stable. Switching to an unrelated app dismisses the prompt. A pending setup refusal is about access and should be explained separately from finger rejection during a live session.
+
+## If Use Manual Grant does not start a session
+
+This button consumes a manual grant. To request a new approval in the sample, use **Set Up Multi-Touch** instead.
 
 The minute starts when Tactile grants access. **Waiting for the app** means the local listener is open. It does not confirm that an app has connected. A button click in the receiver has to reach its action handler, pass the local window checks and open the socket before either process can verify the other. The listener remains available if an incoming peer fails verification. Once a verified client connects, the listener closes and only that connection can finish registration.
 
-The tap on **Connect** belongs to the desktop. Tactile checks immediately and, if that gesture is still settling or a window still covers the controls, checks again on the connection heartbeat for up to one second. No direct contact is delivered during this interval. Keep the receiver in front and wait for **Direct** before starting a new group. A lost connection, focus change or invalid mapping stops the handoff. Once connected, any new obstruction cancels direct delivery immediately on detection.
+The tap on **Use Manual Grant** belongs to the desktop. Tactile checks immediately and, if that gesture is still settling or a window still covers the controls, checks again on the connection heartbeat for up to one second. No direct contact is delivered during this interval. Keep the receiver in front and wait for **Direct** before starting a new group. A lost connection, focus change or invalid mapping stops the handoff. Once connected, any new obstruction cancels direct delivery immediately on detection.
 
 When troubleshooting the slider sample, check the last successful stage before trying again.
 
 - If the picker does not appear on a newly connected screen, tap a blank area of that screen and lift once. Tactile needs a contact from the multi-touch interface to identify it.
-- If a tap on **Connect** reports `.busy`, let the desktop gesture finish. A tap can still be settling after you lift your finger. For a mouse-only check, grant access again, then use the mouse for **Connect**.
+- If a tap on **Use Manual Grant** reports `.busy`, let the desktop gesture finish. A tap can still be settling after you lift your finger. For a mouse-only check, grant access again, then use the mouse for **Use Manual Grant**.
 - For a focus failure, bring the receiving window to the front. For a geometry failure, move the whole window onto the paired display.
 - For a coverage failure, show the whole slider area and move any overlapping windows aside. AppKit can report a visible rectangle larger than the control. The SDK requires that rectangle to contain the entire control and registers only the control’s bounds. If the log already says **Client window and surface validated**, the service separately checks the windows in front of the registered area. Both checks can report `.covered`.
-- If the channel closed after the two apps authenticated, choose the app again in Tactile before pressing **Connect**. The first connection used the grant.
+- If the channel closed after the two apps authenticated, choose the app again in Tactile before pressing **Use Manual Grant**. The first connection used the grant.
 
 The receiving app must stop direct input before covering its controls with another view inside the same window. Tactile can detect a separate overlapping window but cannot inspect the app’s internal view stacking.
 
@@ -51,9 +55,9 @@ For a transport failure, check that the grant is still open. If both apps accept
 
 In Console, filter by subsystem `TactileDirect` and category `connection`. Check the last stage on each side.
 
-1. The sample reports startup, window visibility, key-window changes and the first drawing of the Connect button. The first mouse down in the sample window and presses on its button have separate entries. A mouse down alone does not confirm that the action ran.
+1. The sample reports startup, window visibility, key-window changes and the first drawing of the manual button. Guided setup records the setup action, continuation and interactive request separately. Tactile records prompt presentation and, if still pending after a second, visibility and focus. A mouse down alone does not confirm that the action ran.
 2. Tactile records the **Choose an app…** action, whether the panel was ready, and whether the chooser returned a selection or was cancelled. A selection still needs to pass the signed-app check before the listener opens.
-3. The sample records the Connect action and validates its control surface. The client connects and the service accepts. Both sides check the kernel identity and signing requirement. A refusal records the failing stage and, where available, a numeric system error.
+3. The sample records the manual grant action and validates its control surface. The client connects and the service accepts. Both sides check the kernel identity and signing requirement. A refusal records the failing stage and, where available, a numeric system error.
 4. The client sends its registration. Only after the service accepts the window and mapping do both sides report an open session. Closing the listener after authentication is normal. The service logs milliseconds from the registration request to ready or refusal. This interval excludes the chooser and initial authentication and does not measure touch latency.
 
 When a window blocks registration, Tactile reports the first obstruction in Settings. Its local log includes the kind of window, the owning process number and its rectangle in desktop points when available. The receiver only gets `.covered`. The log omits application names, window titles, contact data and audit tokens. A synthetic exchange between signed processes checks the transport and framing. It cannot verify physical touch routing.
@@ -114,7 +118,7 @@ final class SurfaceInput {
 
 Tactile keeps the existing device reader, calibration, mapping, confidence, edge, palm and finger-limit rules. `TouchPipeline` offers the complete accepted set after filtering and before the pointer arbiter. The gesture engine, pointer keeper, output sender, circle prediction and frame recorder do not receive direct groups. Per-contact debug logging is skipped. There is no two-finger cap. If the panel reports neither width nor confidence, the corresponding palm checks cannot distinguish a palm. The existing whole-hand rule can reject five near-simultaneous landings.
 
-The first report containing an accepted finger chooses the route. A resting palm alone does not choose it. While the receiving app is active, touching outside its registered surface ends the session. Tactile consumes the entire group, including any fingers that join before everyone lifts. For instance, touching **Stop** above the sample tracks ends direct input without clicking **Connect** when the button changes title. A fresh tap after all fingers lift works normally. If the receiver has already lost focus before the first touch, the desktop handles the touch. Other panels and physical pointing devices keep their routes.
+The first report containing an accepted finger chooses the route. A resting palm alone does not choose it. While the receiving app is active, touching outside its registered surface ends the session. Tactile consumes the entire group, including any fingers that join before everyone lifts. For instance, touching **Stop** above the sample tracks ends direct input without clicking **Use Manual Grant** when the button changes title. A fresh tap after all fingers lift works normally. If the receiver has already lost focus before the first touch, the desktop handles the touch. Other panels and physical pointing devices keep their routes.
 
 Loss of focus, changed geometry, an overlapping window, a lost permission, a reader or mapping change, a newly rejected active finger or a broken stream terminates the session. The client also checks key-window state and geometry before each batch. Tactile consumes the rest of an interrupted group through a real empty report, even across a replacement pipeline for the same panel. If the lift report was lost, one extra touch and lift may be needed. No synthetic empty report is sent to the gesture engine to finish a direct group.
 

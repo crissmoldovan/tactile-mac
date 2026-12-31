@@ -109,14 +109,14 @@ Direct touches are off by default. A [compatible app](docs/direct-touches.md) ca
 
 1. Use a multi-touch panel with exclusive access on an unmirrored display. Put the app's window entirely on the paired display. Tap the touchscreen once and lift.
 2. Select **Set Up Multi-Touch** in the receiving app. If Tactile is missing, **Download & Install Tactile** downloads the official release, verifies it, installs it in your account’s Applications folder and opens it. Follow the Mac prompts, pair your screen in Tactile and return to the app. If you have an older copy, use Tactile’s own updater.
-3. Check the display and app identity in Tactile. Choose **Allow Once** for this session or **Allow & Remember** to let that signed build reconnect on this touchscreen. **Don’t Allow** leaves direct input off. Keep the controls in front, clear of other windows, and wait for confirmation.
+3. In Direct Sliders, choose **Continue**. Look for **Tactile • Direct touches** over the app on the same display. Check the display and app identity. Choose **Allow Once** for this session or **Allow & Remember** to let that signed build reconnect on this touchscreen. **Don’t Allow** leaves direct input off. Keep the controls in front, clear of other windows, and wait for confirmation.
 4. Touch the controls. Each finger can operate a separate control. Tactile suppresses mouse events, scrolling and gestures for those touches.
 
 Touching outside the controls while the app is active ends the session. That touch won't click whatever is underneath. Lift all fingers, then tap again to use the touchscreen normally.
 
 Switching away or covering the controls also ends the session. In Tactile’s **Settings**, select your touchscreen and open **Direct touches**. **Stop direct touches** ends the current session. **Forget App** also removes permission to reconnect. After a change to the signed build or display, approve the new pairing.
 
-For manual setup, use **Choose an app…** in the same section and **Allow for one session**. Move Settings clear, then click **Connect** in the app within one minute.
+For manual setup, use **Choose an app…** in the same section and **Allow for one session**. Move Settings clear, then click **Use Manual Grant** in Direct Sliders within one minute. This button uses existing access and never opens an approval window.
 
 Developers can link the `TactileDirect` Swift package product and use [Direct Sliders](Tools/direct-sliders) as a four-slider example. Tactile handles the hardware and calibration. The receiving app needs no Input Monitoring permission. See the [integration guide](docs/direct-touches.md) for signing, window and sandbox requirements.
 

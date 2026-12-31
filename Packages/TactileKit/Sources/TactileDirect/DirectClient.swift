@@ -144,10 +144,16 @@ public final class DirectClient {
             }
             link.onTick?()
         }
+        // Yield only to the authenticated service and only after an explicit
+        // request. This lets its approval panel take focus on macOS 14+.
+        if interactive, let service = NSRunningApplication(processIdentifier: link.pid) {
+            NSApp.yieldActivation(to: service)
+        }
         guard link.send(.setup(original, interactive: interactive)) else {
             link.finish(.transport, notify: false)
             throw DirectEnd.transport
         }
+        if interactive { directLog.notice("Interactive setup request sent") }
         status(.connecting)
     }
 

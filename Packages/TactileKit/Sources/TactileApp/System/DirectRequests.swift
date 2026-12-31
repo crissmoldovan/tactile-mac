@@ -4,6 +4,22 @@ import Observation
 import SwiftUI
 import TactileDirect
 import TactileScreens
+import os
+
+/// The request uses Quartz desktop points (top left), while AppKit positions
+/// windows from the bottom left. Convert within the verified display only.
+enum ApprovalPlacement {
+    static func origin(for surface: DirectSurface, displayID: UInt32,
+                       frame: CGRect, visible: CGRect, size: CGSize) -> CGPoint? {
+        guard surface.valid, surface.display == displayID, frame.size == surface.screen.size,
+              frame.contains(visible), size.width > 0, size.height > 0,
+              size.width <= visible.width, size.height <= visible.height else { return nil }
+        let x = frame.minX + (surface.bounds.midX - surface.screen.minX)
+        let y = frame.maxY - (surface.bounds.midY - surface.screen.minY)
+        return CGPoint(x: min(max(visible.minX, x - size.width / 2), visible.maxX - size.width),
+                       y: min(max(visible.minY, y - size.height / 2), visible.maxY - size.height))
+    }
+}
 
 /// Separate from the manual one-shot listener. An authenticated setup connection
 /// has no access to input until the service has granted and rechecked the window.
@@ -120,6 +136,9 @@ final class DirectRequests {
                                                        reason: "Confirming a direct touch request")
         channel.onEnd = { [weak self] reason in
             guard let self else { return }
+            if self.panel != nil {
+                directLog.notice("Approval closed: \(reason.rawValue, privacy: .public)")
+            }
             if let scope = self.pendingScope {
                 self.gate.ended(scope, reason: reason, presented: self.panel != nil,
                                 at: ProcessInfo.processInfo.systemUptime)
@@ -179,19 +198,32 @@ final class DirectRequests {
         case .allow: grant(channel, surface: surface, scope: scope, pipeline: pipeline)
         case .ask:
             guard gate.mayAsk(scope, at: ProcessInfo.processInfo.systemUptime) else {
+                directLog.notice("Approval request paused after dismissal")
                 channel.finish(.rejected)
                 return
             }
+            let screenKey = NSDeviceDescriptionKey("NSScreenNumber")
+            guard let screen = NSScreen.screens.first(where: {
+                ($0.deviceDescription[screenKey] as? NSNumber)?.uint32Value == surface.display
+            }) else { channel.finish(.device); return }
             let mapping = pipeline.driving
             let began = ProcessInfo.processInfo.systemUptime
+            var checkedPresentation = false
             channel.onTick = { [weak self, weak channel, weak pipeline] in
                 guard let self, let pipeline, let channel,
                       self.access?.model?.directPipeline(on: surface.display) === pipeline,
                       self.access?.selected == nil, pipeline.driving == mapping,
                       AXIsProcessTrusted() else { channel?.finish(.device); return }
-                if ProcessInfo.processInfo.systemUptime - began > 60 { channel.finish(.timeout) }
+                let elapsed = ProcessInfo.processInfo.systemUptime - began
+                if elapsed > 60 { channel.finish(.timeout); return }
                 let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-                if pid != getpid() && pid != channel.pid { channel.finish(.focus) }
+                if pid != getpid() && pid != channel.pid { channel.finish(.focus); return }
+                if !checkedPresentation, elapsed >= 1, let panel = self.panel {
+                    checkedPresentation = true
+                    let visible = panel.isVisible && panel.occlusionState.contains(.visible)
+                    let inFront = panel.isKeyWindow && NSApp.isActive
+                    directLog.notice("Approval visible: \(visible, privacy: .public), active: \(inFront, privacy: .public)")
+                }
             }
             let alert = ApprovalPanel(contentRect: NSRect(x: 0, y: 0, width: 490, height: 260),
                                       styleMask: [.titled], backing: .buffered, defer: false)
@@ -203,7 +235,7 @@ final class DirectRequests {
                                       canRemember: saved != nil && !scope.display.isEmpty) {
                 [weak self, weak channel, weak pipeline] choice in
                 guard let self, let channel, let pipeline, self.pending === channel,
-                      self.panel?.isKeyWindow == true, NSApp.isActive else { return }
+                      let panel = self.panel, panel.isKeyWindow, NSApp.isActive else { return }
                 channel.onTick?()
                 guard self.pending === channel else { return }
                 let now = ProcessInfo.processInfo.systemUptime
@@ -212,6 +244,8 @@ final class DirectRequests {
                     channel.finish(.rejected)
                     return
                 }
+                guard (panel.screen?.deviceDescription[screenKey] as? NSNumber)?.uint32Value == surface.display
+                else { channel.finish(.device); return }
                 guard self.gate.canApprove(at: now) else { return }
                 if choice == .remember {
                     do {
@@ -227,15 +261,27 @@ final class DirectRequests {
                     }
                 }
                 self.grant(channel, surface: surface, scope: scope, pipeline: pipeline)
-                caller?.activate(options: [])
+                if let caller {
+                    NSApp.yieldActivation(to: caller)
+                    caller.activate(options: [])
+                }
             }
             let content = NSHostingView(rootView: prompt)
             alert.contentView = content
             alert.setContentSize(content.fittingSize)
+            guard let origin = ApprovalPlacement.origin(for: surface, displayID: mapping.displayID,
+                                                        frame: screen.frame, visible: screen.visibleFrame,
+                                                        size: alert.frame.size) else {
+                channel.finish(.geometry)
+                return
+            }
+            alert.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            alert.level = .floating
+            alert.setFrameOrigin(origin)
             panel = alert
-            alert.center()
             NSApp.activate()
             alert.makeKeyAndOrderFront(nil)
+            directLog.notice("Approval requested on paired display")
             gate.shown(at: ProcessInfo.processInfo.systemUptime)
         }
     }

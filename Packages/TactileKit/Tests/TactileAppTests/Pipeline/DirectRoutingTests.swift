@@ -25,6 +25,14 @@ final class DirectRoutingTests: XCTestCase {
             XCTAssertTrue(surface.visibleRect.contains(surface.bounds))
             XCTAssertTrue(DirectSurface.fullyVisible(surface),
                           "visible: \(surface.visibleRect), bounds: \(surface.bounds)")
+            XCTAssertEqual(panel.setupButton.title, "Set Up Multi-Touch")
+            XCTAssertTrue(panel.setupButton.target === panel)
+            XCTAssertGreaterThan(panel.setupButton.frame.minX, panel.toggle.frame.maxX)
+            let registered = surface.frame
+            panel.toggle.title = "Stop"
+            window.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertEqual(surface.frame, registered)
+            panel.toggle.title = "Use Manual Grant"
             XCTAssertFalse(window.isVisible)
         }
     }
@@ -60,12 +68,23 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertNil(button.window)
         XCTAssertTrue(button.isEnabled)
         XCTAssertTrue(button.target === panel)
-        XCTAssertEqual(button.title, "Connect")
+        XCTAssertEqual(button.title, "Use Manual Grant")
         XCTAssertNotEqual(panel.statusText, SliderPanel.connectionHint(.focus))
         button.performClick(nil)
         XCTAssertEqual(panel.statusText, SliderPanel.connectionHint(.focus))
-        XCTAssertEqual(button.title, "Connect")
+        XCTAssertEqual(button.title, "Use Manual Grant")
         XCTAssertNil(button.window)
+    }
+
+    func testSetupExplainsDismissalWithoutSuggestingAManualGrant() {
+        for reason in [DirectEnd.rejected, .focus, .timeout] {
+            let hint = SliderPanel.setupHint(reason)
+            XCTAssertTrue(hint.contains("one minute"))
+            XCTAssertFalse(hint.contains("Lift"))
+        }
+        XCTAssertTrue(SliderPanel.setupHint(.transport).contains("Set Up Multi-Touch"))
+        XCTAssertTrue(SliderPanel.connectionHint(.transport).contains("Set Up Multi-Touch"))
+        XCTAssertFalse(SliderPanel.endHint(.rejected).contains("one minute"))
     }
 
     func testConnectDistinguishesLocalFailuresWithoutOpeningAWindow() {
