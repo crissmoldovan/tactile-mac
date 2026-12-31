@@ -64,4 +64,28 @@ final class DirectApprovalTests: XCTestCase {
         XCTAssertEqual(grants.items, [scope(signature: 2)])
         XCTAssertEqual(grants.decision(for: key, interactive: false), .refuse)
     }
+
+    func testPromptArmsAfterPresentationAndDecliningCoolsDownOnlyThatApp() {
+        var gate = ApprovalPromptGate()
+        XCTAssertFalse(gate.canApprove(at: 100))
+        gate.shown(at: 100)
+        XCTAssertFalse(gate.canApprove(at: 100.69))
+        XCTAssertTrue(gate.canApprove(at: 100.71))
+        gate.denied(scope(), at: 101)
+        XCTAssertFalse(gate.mayAsk(scope(panel: "another"), at: 102))
+        XCTAssertFalse(gate.mayAsk(scope(signature: 8), at: 160.99))
+        XCTAssertTrue(gate.mayAsk(scope("org.example.Other"), at: 102))
+        XCTAssertTrue(gate.mayAsk(scope(team: "ABCDE22345"), at: 102))
+        XCTAssertTrue(gate.mayAsk(scope(), at: 161))
+        gate.shown(at: 162)
+        XCTAssertFalse(gate.canApprove(at: 162))
+    }
+
+    func testForgettingDisconnectedPanelDoesNotRemoveAnotherPanel() {
+        var grants = DirectApprovals()
+        grants.apply(.remember, to: scope())
+        grants.apply(.remember, to: scope(panel: "b"))
+        grants.forget(scope())
+        XCTAssertEqual(grants.items, [scope(panel: "b")])
+    }
 }

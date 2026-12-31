@@ -25,6 +25,8 @@ The separate setup listener authenticates the foreground process independently o
 
 Approval authorizes only the requesting channel to register its original surface. The receiver has five seconds to regain focus. The same normal eligibility checks run again before any frame is delivered. For the manual alternative use **Choose an app…** in Tactile’s touchscreen settings and `start(in:)` in the receiver within one minute.
 
+The two Allow buttons become available 0.7 seconds after the panel appears. **Don’t Allow** is available immediately and blocks new prompts from that app and team for one minute. Wait for a fresh operator action before asking again. A disconnected touchscreen’s saved approvals can still be removed from its entry in Settings.
+
 ## If manual Connect does not start a session
 
 The minute starts when Tactile grants access. **Waiting for the app** means the local listener is open. It does not confirm that an app has connected. A button click in the receiver has to reach its action handler, pass the local window checks and open the socket before either process can verify the other. The listener remains available if an incoming peer fails verification. Once a verified client connects, the listener closes and only that connection can finish registration.

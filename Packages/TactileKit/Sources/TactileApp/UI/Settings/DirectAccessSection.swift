@@ -8,7 +8,9 @@ struct DirectAccessSection: View {
 
     var body: some View {
         Section("Direct touches") {
-            if access.selected == touchscreen.id {
+            if !touchscreen.isConnected {
+                Text("This touchscreen is disconnected. You can still remove saved approvals.")
+            } else if access.selected == touchscreen.id {
                 LabeledContent("Allowed app", value: access.app)
                 Text(access.message)
                 Button("Stop direct touches") { access.stop() }

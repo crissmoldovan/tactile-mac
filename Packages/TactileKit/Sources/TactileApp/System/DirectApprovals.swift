@@ -1,6 +1,26 @@
 import Foundation
 import TactileScreens
 
+/// A denial follows the asking app across builds and displays. This is
+/// deliberately short-lived and independent of the stored grants.
+struct ApprovalPromptGate {
+    static let delay: TimeInterval = 0.7
+    private var armedAt: TimeInterval?
+    private var declinedUntil: [String: TimeInterval] = [:]
+
+    mutating func shown(at time: TimeInterval) { armedAt = time + Self.delay }
+    func canApprove(at time: TimeInterval) -> Bool { time >= (armedAt ?? .infinity) }
+
+    mutating func denied(_ scope: DirectApproval, at time: TimeInterval) {
+        declinedUntil = declinedUntil.filter { $0.value > time }
+        declinedUntil[scope.description] = time + 60
+    }
+
+    func mayAsk(_ scope: DirectApproval, at time: TimeInterval) -> Bool {
+        time >= (declinedUntil[scope.description] ?? 0)
+    }
+}
+
 /// Stored only by Tactile, separately from portable touchscreen settings.
 /// A change of signed code, panel or paired display requires a new decision.
 struct DirectApproval: Codable, Hashable {

@@ -67,6 +67,10 @@ struct TouchscreenPane: View {
                     Footnote(Wording.behaviourFootnote)
                 }
             } else {
+                if DirectAccess.shared.model != nil,
+                   DirectRequests.shared.approvals.items.contains(where: { $0.panel == touchscreen.id }) {
+                    DirectAccessSection(touchscreen: touchscreen)
+                }
                 Section {
                     LabeledContent(Wording.display) {
                         Text(Wording.rememberedPairing(displayName: touchscreen.pairedDisplayName))

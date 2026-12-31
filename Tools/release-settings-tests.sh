@@ -44,6 +44,16 @@ check "missing keychain access refused" not in_release approval_identity "TEAM.e
 check "unrelated group refused" not in_release approval_identity "TEAM.example.app" "TEAM.example.app" "TEAM.other"
 check "another app ID refused" not in_release approval_identity "TEAM.example.app" "TEAM.other" "TEAM.example.app"
 
+# Only fixture bytes. The release script is sourced, with no identity lookup or signing.
+profile='<plist version="1.0"><dict><key>ExpirationDate</key><date>2041-01-01T00:00:00Z</date>
+<key>DeveloperCertificates</key><array><data>YQ==</data><data>Yg==</data></array></dict></plist>'
+check "profile includes the signed leaf" in_release approval_profile "$profile" Yg== 2040-12-31
+check "profile expires at cutoff" not in_release approval_profile "$profile" Yg== 2041-01-01
+check "profile too short" not in_release approval_profile "$profile" Yg== 2042-01-01
+check "unrelated certificate" not in_release approval_profile "$profile" Yw== 2040-01-01
+check "missing profile" not in_release approval_profile "" Yg== 2040-01-01
+check "missing certificate" not in_release approval_profile "$profile" "" 2040-01-01
+
 # --- TACTILE_RELEASE_REPO -----------------------------------------------------------------------
 
 check "no repository given: crissmoldovan/tactile-mac" equal "$(in_release release_repo "")" "crissmoldovan/tactile-mac"

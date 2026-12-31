@@ -15,6 +15,8 @@ final class DirectRequests {
     private(set) var problem = ""
     @ObservationIgnored private var listener: DirectListener?
     @ObservationIgnored private var pending: DirectChannel?
+    @ObservationIgnored private var pendingScope: DirectApproval?
+    @ObservationIgnored private var gate = ApprovalPromptGate()
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private weak var access: DirectAccess?
@@ -35,7 +37,7 @@ final class DirectRequests {
 
     func forget(_ scope: DirectApproval) {
         if access?.approved == scope { access?.stop() }
-        pending?.finish(.stopped)
+        if pendingScope == scope { pending?.finish(.stopped) }
         do {
             var current = try store.read()
             current.forget(scope)
@@ -77,6 +79,7 @@ final class DirectRequests {
         let display = mapping.mapping.display
         let scope = DirectApproval(identifier: channel.identity.identifier, team: channel.identity.team,
                                    signature: channel.signature, panel: pipeline.id, display: display.uuid)
+        pendingScope = scope
         // The Connect tap may still be fading. Check the real window before
         // asking for permission, then repeat the checks during registration.
         let began = ProcessInfo.processInfo.systemUptime
@@ -108,6 +111,10 @@ final class DirectRequests {
         case .refuse: channel.finish(.rejected)
         case .allow: grant(channel, surface: surface, scope: scope, pipeline: pipeline)
         case .ask:
+            guard gate.mayAsk(scope, at: ProcessInfo.processInfo.systemUptime) else {
+                channel.finish(.rejected)
+                return
+            }
             let mapping = pipeline.driving
             let began = ProcessInfo.processInfo.systemUptime
             channel.onTick = { [weak self, weak channel, weak pipeline] in
@@ -132,7 +139,13 @@ final class DirectRequests {
                       self.panel?.isKeyWindow == true, NSApp.isActive else { return }
                 channel.onTick?()
                 guard self.pending === channel else { return }
-                if choice == .deny { channel.finish(.rejected); return }
+                let now = ProcessInfo.processInfo.systemUptime
+                if choice == .deny {
+                    self.gate.denied(scope, at: now)
+                    channel.finish(.rejected)
+                    return
+                }
+                guard self.gate.canApprove(at: now) else { return }
                 if choice == .remember {
                     do {
                         var current = try self.store.read()
@@ -156,6 +169,7 @@ final class DirectRequests {
             alert.center()
             NSApp.activate()
             alert.makeKeyAndOrderFront(nil)
+            gate.shown(at: ProcessInfo.processInfo.systemUptime)
         }
     }
 
@@ -174,6 +188,7 @@ final class DirectRequests {
 
     private func clear() {
         pending = nil
+        pendingScope = nil
         panel?.orderOut(nil)
         panel = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
@@ -186,6 +201,7 @@ private final class ApprovalPanel: NSPanel {
 }
 
 private struct ApprovalView: View {
+    @State private var armed = false
     let name: String
     let display: String
     let scope: DirectApproval
@@ -203,12 +219,17 @@ private struct ApprovalView: View {
             HStack {
                 Button("Don’t Allow") { choose(.deny) }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Allow Once") { choose(.once) }
-                Button("Allow & Remember") { choose(.remember) }.disabled(!canRemember)
+                Button("Allow Once") { choose(.once) }.disabled(!armed)
+                Button("Allow & Remember") { choose(.remember) }.disabled(!armed || !canRemember)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(24)
         .frame(width: 500)
+        .task {
+            do { try await Task.sleep(for: .seconds(ApprovalPromptGate.delay)) }
+            catch { return }
+            armed = true
+        }
     }
 }

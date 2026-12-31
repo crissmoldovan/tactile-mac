@@ -37,6 +37,7 @@ Makes a release of Tactile from the commit checked out here and publishes it as 
 of crissmoldovan/tactile-mac, or of the repository TACTILE_RELEASE_REPO names (below). Run it from
 anywhere: it works on the checkout it is in. The commit must be tagged mac-v<version>, where
 <version> is the project's MARKETING_VERSION, and the working tree must be clean.
+Set TACTILE_DIRECT_PROFILE to the installed Developer ID provisioning profile name.
 Tools/RELEASING.md has the one-time steps and what to do when a step fails.
 
 What it does, in order; any failure stops it, and nothing is published before the last step:
@@ -281,6 +282,24 @@ above_served_build() {  # above_served_build <build> <the site's answer from /ap
 
 approval_identity() {  # expected app ID, signed app ID, first keychain access group
     [[ -n "$1" && "$1" == "$2" && "$1" == "$3" ]]
+}
+
+# Input is the decoded profile, the actual archive's leaf certificate in
+# standard base64 and the minimum acceptable expiry date (UTC, exclusive).
+approval_profile() {
+    local expires certificate index=0 LC_ALL=C
+    [[ -n "$2" && "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+    expires="$(plutil -extract ExpirationDate raw -expect date -o - - <<< "$1" 2>/dev/null)" || return 1
+    expires="${expires:0:10}"
+    [[ "$expires" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$expires" > "$3" ]] || return 1
+    while certificate="$(plutil -extract "DeveloperCertificates.$index" raw -expect data -o - - <<< "$1" 2>/dev/null)"; do
+        if [[ "$certificate" == "$2" ]]; then
+            printf '%s\n' "$expires"
+            return 0
+        fi
+        index=$((index + 1))
+    done
+    return 1
 }
 
 # Sourced (by install-signing-tests.sh and release-settings-tests.sh), it stops here, having only
@@ -845,6 +864,15 @@ app_hash="$(cdhash "$app")"
 [[ -n "$app_hash" ]] || fail "Could not read the app's code directory hash."
 
 [[ -f "$app/Contents/embedded.provisionprofile" ]] || fail "The Developer ID provisioning profile is missing."
+security cms -D -i "$app/Contents/embedded.provisionprofile" -o "$work/tmp/profile.plist" || \
+    fail "Could not decode the embedded Developer ID profile."
+codesign -d --extract-certificates="$work/tmp/leaf-" "$app" 2> /dev/null || \
+    fail "Could not extract the app's public signing certificate."
+leaf="$(/usr/bin/base64 -i "$work/tmp/leaf-0" | tr -d '\r\n')"
+cutoff="$(date -u -v+2y +%F)"
+profile_expiry="$(approval_profile "$(cat "$work/tmp/profile.plist")" "$leaf" "$cutoff")" || \
+    fail "The profile must include this signing certificate and remain valid beyond $cutoff."
+info "Developer ID profile matches the app certificate and expires on $profile_expiry UTC."
 approval_identity "$TEAM_ID.$BUNDLE_ID" "$(plist_value "$entitlements" com.apple.application-identifier)" \
     "$(plist_value "$entitlements" keychain-access-groups:0)" || fail "The signed app lacks its private approval group."
 [[ -z "$(plist_value "$entitlements" keychain-access-groups:1)" ]] || fail "Unexpected shared keychain group."
