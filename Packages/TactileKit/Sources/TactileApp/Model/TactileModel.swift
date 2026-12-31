@@ -460,6 +460,12 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
         (outputs as? LivePipelineOutputs)?.closeDirectOverlay(on: display)
     }
 
+    func directPipeline(on display: UInt32) -> TouchPipeline? {
+        guard let pipeline = pipelines.values.first(where: { $0.driving.displayID == display }),
+              directPipeline(for: pipeline.id) === pipeline else { return nil }
+        return pipeline
+    }
+
     /// One unambiguous, exclusively held panel, in its current mapping.
     func directPipeline(for id: TouchscreenID) -> TouchPipeline? {
         guard !hasShutDown, inputs.hasAccessibilityAccess, inputs.isSessionActive, !inputs.isAsleep,

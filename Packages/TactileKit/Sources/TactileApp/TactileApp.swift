@@ -77,6 +77,7 @@ public final class TactileAppDelegate: NSObject, NSApplicationDelegate {
         quitOnSignals()
         DirectAccess.shared.model = model
         model.start()
+        DirectRequests.shared.start(DirectAccess.shared)
         hasStartedModel = true
         AppUpdates.shared.start()
     }
@@ -86,6 +87,7 @@ public final class TactileAppDelegate: NSObject, NSApplicationDelegate {
         // other copy's state file.
         guard hasStartedModel else { return }
         Self.log.info("Quitting")
+        DirectRequests.shared.shutdown()
         DirectAccess.shared.stop()
         model.shutDown()
         outputs?.closeEveryOverlay()

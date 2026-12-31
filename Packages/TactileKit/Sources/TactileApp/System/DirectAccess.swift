@@ -24,13 +24,14 @@ enum DirectHandoff: Equatable {
     }
 }
 
-/// One approval per launch, pairing and app. It is never copied with settings.
+/// One active connection. Approval is never copied with settings.
 /// The client must also explicitly register its currently key window.
 @MainActor @Observable
 final class DirectAccess {
     static let shared = DirectAccess()
     @ObservationIgnored weak var model: TactileModel?
     private(set) var selected: TouchscreenID?
+    private(set) var approved: DirectApproval?
     private(set) var app = ""
     private(set) var message = ""
     @ObservationIgnored private var listener: DirectListener?
@@ -86,7 +87,7 @@ final class DirectAccess {
         directLog.notice("App chooser returned a selection")
         do {
             let identity = try AppIdentity(application: url)
-            guard let pipeline = model?.directPipeline(for: id) else { throw DirectEnd.device }
+            guard selected == nil, let pipeline = model?.directPipeline(for: id) else { throw DirectEnd.device }
             let mapping = pipeline.driving
             listener = try DirectListener(identity: identity) { [weak self, weak pipeline] channel in
                 guard let self, self.selected == id, let pipeline,
@@ -113,7 +114,25 @@ final class DirectAccess {
         }
     }
 
-    private func accept(_ channel: DirectChannel, id: TouchscreenID, pipeline: TouchPipeline) {
+    func approve(_ channel: DirectChannel, scope: DirectApproval, pipeline: TouchPipeline,
+                 expected: DirectSurface) {
+        guard selected == nil, scope.panel == pipeline.id, scope.signature == channel.signature,
+              scope.identifier == channel.identity.identifier, scope.team == channel.identity.team,
+              scope.display == pipeline.driving.mapping.display.uuid else { channel.finish(.invalid); return }
+        beginGrant(for: scope.panel)
+        approved = scope
+        app = scope.description
+        message = "Waiting for the approved window to return to the front."
+        accept(channel, id: scope.panel, pipeline: pipeline, expected: expected)
+        let began = ProcessInfo.processInfo.systemUptime
+        channel.onTick = { [weak channel] in
+            if ProcessInfo.processInfo.systemUptime - began > 6 { channel?.finish(.timeout) }
+        }
+        if !channel.send(.approved) { channel.finish(.transport) }
+    }
+
+    private func accept(_ channel: DirectChannel, id: TouchscreenID, pipeline: TouchPipeline,
+                        expected: DirectSurface? = nil) {
         link = channel
         listener = nil
         let mapping = pipeline.driving
@@ -123,7 +142,7 @@ final class DirectAccess {
             self?.requestBegan = start
             guard let self, let channel, let pipeline, let model = self.model,
                   case .request(let surface) = packet, model.direct.target == nil,
-                  surface.valid, surface.screen == mapping.displayFrame,
+                  surface.valid, expected == nil || surface == expected, surface.screen == mapping.displayFrame,
                   surface.display == mapping.displayID else {
                 channel?.finish(.invalid)
                 return
@@ -212,6 +231,7 @@ final class DirectAccess {
     func stop(_ reason: DirectEnd = .stopped) {
         guard let id = selected else { return }
         selected = nil
+        approved = nil
         if let grantActivity {
             self.grantActivity = nil
             endActivity(grantActivity)

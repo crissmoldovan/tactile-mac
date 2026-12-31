@@ -12,6 +12,8 @@ The formats (asset names, `update.json`, the key and the signature) and the chec
 
 The maintainer does these steps in their own terminal. No password or private key goes into a file or into the repository.
 
+**Direct touches.** Install a Developer ID provisioning profile for the explicit Tactile app identifier on the signing Mac. Set `TACTILE_DIRECT_PROFILE` to its name in the release environment. The profile must authorize the application identifier and its own keychain group. Keep the profile outside Git. This is separate from notarization. The release script checks the embedded profile and signed entitlements. Before publication verify that a provisioned build can remember, reconnect after relaunch and forget an approval. An unprovisioned build can still allow a session once.
+
 1. **The notarization profile.** Make an app-specific password at [appleid.apple.com](https://appleid.apple.com) (Sign-In and Security, App-Specific Passwords), then run:
 
    ```

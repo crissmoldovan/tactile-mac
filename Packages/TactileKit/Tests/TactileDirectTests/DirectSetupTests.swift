@@ -1,0 +1,132 @@
+import XCTest
+import CryptoKit
+import Security
+import TactileUpdates
+@testable import TactileDirect
+
+final class DirectSetupTests: XCTestCase {
+    func testNotarizedReleaseRequirementCompiles() {
+        let clause = DirectInstallation.signature.requirement
+        XCTAssertTrue(clause.hasSuffix(" and notarized"))
+        var requirement: SecRequirement?
+        XCTAssertEqual(SecRequirementCreateWithString(clause as CFString, [], &requirement), errSecSuccess)
+    }
+
+    func testSetupMessagesRoundTripWithNoClientSuppliedIdentity() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let surface = DirectSurface(window: 8, display: 3, screen: bounds, bounds: bounds,
+                                    region: bounds, scale: 1)
+        for flag in [true, false] {
+            var input = Wire()
+            let bytes = try Wire.encode(.setup(surface, interactive: flag)) + Wire.encode(.approved)
+            let messages = try input.append(bytes)
+            guard messages.count == 2, case .setup(let decoded, let interactive) = messages[0],
+                  case .approved = messages[1] else { return XCTFail("Setup framing") }
+            XCTAssertEqual(decoded, surface)
+            XCTAssertEqual(interactive, flag)
+        }
+    }
+
+    func testDiscoveryNeverLaunchesOrReplacesAnUnverifiedCopy() {
+        XCTAssertEqual(DirectInstallation.classify(version: "0.8.0", verified: true), .ready)
+        XCTAssertEqual(DirectInstallation.classify(version: "0.7.4", verified: true), .update)
+        XCTAssertEqual(DirectInstallation.classify(version: "0.9.0", verified: false), .untrusted)
+        XCTAssertEqual(DirectInstallation.classify(version: nil, verified: true), .untrusted)
+    }
+
+    func testFirstInstallVerifiesAndDoesNotReplaceExistingCopy() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let url = try await fixture.install()
+        XCTAssertEqual(url.lastPathComponent, "Tactile.app")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path), ["Tactile.app"])
+        do { _ = try await fixture.install(); XCTFail("Replaced an existing app") }
+        catch { XCTAssertEqual(error as? DirectInstallError, .occupied) }
+        XCTAssertEqual(BundleInfo.read(app: url)?.version, "0.8.0")
+    }
+
+    func testRefusesBadArchiveWrongDeveloperOldFeedAndForeignRedirect() async throws {
+        for failure in [Failure.signature, .developer, .old, .redirect, .race, .interrupted] {
+            let fixture = try Fixture(failure)
+            defer { fixture.clean() }
+            do { _ = try await fixture.install(); XCTFail("Installed an invalid release") }
+            catch {
+                XCTAssertEqual(error as? DirectInstallError, failure.expected)
+                let names = try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path)
+                XCTAssertEqual(names, failure == .race ? ["Tactile.app"] : [])
+                if failure == .race {
+                    XCTAssertEqual(try Data(contentsOf: fixture.target), Data([42]))
+                }
+            }
+        }
+    }
+}
+
+private enum Failure {
+    case signature, developer, old, redirect, race, interrupted
+    var expected: DirectInstallError {
+        switch self {
+        case .signature, .developer: return .verification
+        case .old: return .unavailable
+        case .redirect, .interrupted: return .download
+        case .race: return .occupied
+        }
+    }
+}
+
+// Exercise the real feed decoder and verifier with a throwaway test key. No app is run.
+private struct Fixture: UpdateNetwork, ArchiveUnpacking, CodeSignatureChecking {
+    let failure: Failure?
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let key = Curve25519.Signing.PrivateKey()
+    let archive = Data("fixture".utf8)
+    var target: URL { folder.appendingPathComponent("Tactile.app") }
+
+    init(_ failure: Failure? = nil) throws {
+        self.failure = failure
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    }
+
+    func clean() { try? FileManager.default.removeItem(at: folder) }
+
+    func install() async throws -> URL {
+        let verifier = UpdateVerifier(trust: UpdateTrust(keys: ["fixture": key.publicKey]),
+                                      unpacker: self, codeSignature: self)
+        return try await FirstInstall(network: self, verifier: verifier).run(in: folder) { _ in }
+    }
+
+    func fetch(_ url: URL, allowingRedirect: @escaping @Sendable (URL) -> Bool) async throws -> (Data, HTTPResult) {
+        let signature = try key.signature(for: failure == .signature ? Data() : archive)
+        let answer: [String: Any] = [
+            "version": failure == .old ? "0.7.4" : "0.8.0", "build": 700, "minimumSystemVersion": "14.0",
+            "notes": "", "publishedAt": "2025-02-01T10:00:00Z",
+            "archive": ["size": archive.count, "url": "https://tactilemac.com/app.zip",
+                        "sha256": UpdateVerifier.sha256(archive), "keyId": "fixture",
+                        "signature": signature.base64EncodedString()] as [String: Any]
+        ]
+        return (try JSONSerialization.data(withJSONObject: answer), HTTPResult(status: 200, url: url))
+    }
+
+    func download(_ url: URL, to destination: URL,
+                  allowingRedirect: @escaping @Sendable (URL) -> Bool) async throws -> HTTPResult {
+        try archive.write(to: destination)
+        if failure == .interrupted { throw URLError(.networkConnectionLost) }
+        let foreign = URL(string: "https://example.org/app.zip")!
+        XCTAssertFalse(allowingRedirect(foreign))
+        return HTTPResult(status: 200, url: failure == .redirect ? foreign : url)
+    }
+
+    func unpack(_ archive: URL, into folder: URL) async -> Bool {
+        let contents = folder.appendingPathComponent("Tactile.app/Contents")
+        do {
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            if failure == .race { try Data([42]).write(to: target) }
+            let info = ["CFBundleIdentifier": "com.crissmoldovan.tactile", "CFBundleShortVersionString": "0.8.0",
+                        "CFBundleVersion": "700", "CFBundleExecutable": "Tactile"]
+            try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
+            return true
+        } catch { return false }
+    }
+
+    func isValid(_ app: URL) -> Bool { failure != .developer }
+}

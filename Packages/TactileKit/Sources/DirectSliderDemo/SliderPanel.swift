@@ -2,14 +2,19 @@ import AppKit
 import TactileDirect
 import os
 
-/// A local instrument panel. No hardware, network or system event APIs.
+/// A local instrument panel. Network access only for an explicit first install.
 @MainActor
 public final class SliderPanel: NSObject, NSApplicationDelegate {
     private lazy var window = SliderWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                   backing: .buffered, defer: false)
     private let tracks = Tracks()
-    private let label = NSTextField(labelWithString: "Off • Choose this app in Tactile, then connect.")
+    private let label = NSTextField(labelWithString: "Off • Set up multi-touch, or connect with a manual grant.")
+    private lazy var setupButton = NSButton(title: "Set Up Multi-Touch", target: self, action: #selector(setup))
+    private var setupTask: Task<Void, Never>?
+    private var requestOnReturn = false
+    private var silent = false
+    private var stoppedByButton = false
     var statusText: String { label.stringValue }
     private(set) lazy var toggle: NSButton = ConnectButton(title: "Connect", target: self, action: #selector(connect))
     private lazy var client: DirectClient = DirectClient(onBatch: { [weak self] batch in
@@ -22,14 +27,18 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         switch status {
         case .connecting:
             self.toggle.title = "Stop"
-            self.label.stringValue = "Connecting… Lift your fingers and wait for Direct."
+            self.setupButton.isEnabled = false
+            self.label.stringValue = "Connecting… Check Tactile and lift your fingers."
         case .ready:
+            self.silent = false
             self.label.stringValue = "Direct • Drag two or more tracks"
         case .ended(let reason):
             self.tracks.bank.reset()
             self.tracks.needsDisplay = true
             self.toggle.title = "Connect"
-            self.label.stringValue = Self.endHint(reason)
+            self.setupButton.isEnabled = true
+            self.label.stringValue = self.silent ? "Off • Set up multi-touch to connect." : Self.endHint(reason)
+            self.silent = false
         }
     })
 
@@ -50,7 +59,10 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         window.contentMinSize = CGSize(width: 520, height: 360)
         let content = NSView()
         window.contentView = content
-        for view in [label, toggle, tracks] as [NSView] {
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = 2
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for view in [label, toggle, setupButton, tracks] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -58,7 +70,9 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
             toggle.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
             toggle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
             label.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -12),
+            setupButton.trailingAnchor.constraint(equalTo: toggle.leadingAnchor, constant: -8),
+            setupButton.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
+            label.trailingAnchor.constraint(equalTo: setupButton.leadingAnchor, constant: -12),
             label.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
             tracks.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             tracks.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
@@ -90,8 +104,89 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func setup() {
+        guard setupTask == nil, toggle.title != "Stop" else { return }
+        setupButton.isEnabled = false
+        toggle.isEnabled = false
+        setupTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.setupTask = nil
+                self.toggle.isEnabled = true
+                self.setupButton.isEnabled = self.toggle.title != "Stop"
+            }
+            let state = await DirectInstallation.check()
+            guard !Task.isCancelled, self.window.isKeyWindow else { return }
+            let alert = NSAlert()
+            alert.messageText = "Move several sliders at once"
+            let intro = "Tactile lets each finger control a separate slider. You can still use a mouse without it.\n\n"
+            switch state {
+            case .untrusted:
+                self.label.stringValue = "Can’t verify Tactile. Check the installed copy."
+                return
+            case .missing:
+                alert.informativeText = intro + "Download the official app, verify it, install it in your account’s Applications folder and open it. Follow the Mac prompts and pair your screen in Tactile, then return here."
+                alert.addButton(withTitle: "Download & Install Tactile")
+            case .update:
+                alert.informativeText = intro + "Choose Check for Updates in Tactile. Return here after updating to version 0.8.0 or later."
+                alert.addButton(withTitle: "Open Tactile to Update")
+            case .ready:
+                alert.informativeText = intro + "Tactile will check this screen and ask for approval if needed. If setup opens, finish pairing the touchscreen, then return here."
+                alert.addButton(withTitle: "Continue")
+            }
+            alert.addButton(withTitle: "Not Now")
+            guard await alert.beginSheetModal(for: self.window) == .alertFirstButtonReturn,
+                  !Task.isCancelled else { return }
+            self.stoppedByButton = false
+            do {
+                if state == .ready && DirectInstallation.isRunning {
+                    self.request()
+                    return
+                }
+                self.label.stringValue = "Finish setup in Tactile, then return here."
+                if state == .missing {
+                    try await DirectInstallation.downloadAndInstall { [weak self] step in
+                        let text: String
+                        switch step {
+                        case .checking: text = "Checking the official release…"
+                        case .downloading: text = "Downloading Tactile…"
+                        case .verifying: text = "Checking the download and signature…"
+                        case .installing: text = "Installing in your Applications folder…"
+                        case .opening: text = "Opening Tactile. Finish setup and return here."
+                        }
+                        self?.label.stringValue = text
+                    }
+                } else {
+                    try await DirectInstallation.open()
+                }
+                if state == .update { return }
+                self.requestOnReturn = true
+                if self.window.isKeyWindow && NSApp.isActive { self.request() }
+            } catch { self.label.stringValue = error.localizedDescription }
+        }
+    }
+
+    private func request() {
+        requestOnReturn = false
+        do { try client.requestAccess(in: tracks) }
+        catch { label.stringValue = Self.connectionHint(error as? DirectEnd ?? .invalid) }
+    }
+
+    public func applicationDidBecomeActive(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.setupTask == nil, self.window.isKeyWindow,
+                  self.toggle.title != "Stop", !self.stoppedByButton else { return }
+            if self.requestOnReturn { self.request(); return }
+            guard DirectInstallation.isRunning else { return }
+            self.silent = true
+            do { try self.client.resumeIfAllowed(in: self.tracks) }
+            catch { self.silent = false }
+        }
+    }
+
     @objc private func connect() {
-        if toggle.title == "Stop" { client.stop(); return }
+        if toggle.title == "Stop" { stoppedByButton = true; client.stop(); return }
+        stoppedByButton = false
         directLog.notice("Connect action received")
         do { try client.start(in: tracks) }
         catch {
@@ -102,7 +197,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    public func applicationWillTerminate(_ notification: Notification) { client.stop() }
+    public func applicationWillTerminate(_ notification: Notification) { setupTask?.cancel(); client.stop() }
 }
 
 // Observe this window only. No global input monitor or event data.

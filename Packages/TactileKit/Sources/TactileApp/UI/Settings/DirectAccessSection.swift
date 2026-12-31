@@ -4,6 +4,7 @@ import SwiftUI
 struct DirectAccessSection: View {
     let touchscreen: TouchscreenSnapshot
     private let access = DirectAccess.shared
+    private let requests = DirectRequests.shared
 
     var body: some View {
         Section("Direct touches") {
@@ -17,9 +18,19 @@ struct DirectAccessSection: View {
                 Button("Choose an app…") { access.choose(touchscreen.id) }
                     .disabled(touchscreen.mode != .driving || !touchscreen.behaviour.multiFingerAvailable)
                 Text(access.message.isEmpty
-                     ? "Off. Tap this touchscreen once and lift before choosing an app. The app can then receive individual touches in its active window."
+                     ? "Start setup in a compatible app, or choose an app here for one session. Tap this touchscreen once and lift first."
                      : access.message)
                     .foregroundStyle(.secondary)
+            }
+            if !requests.problem.isEmpty { Text(requests.problem).foregroundStyle(.secondary) }
+            let saved = requests.approvals.items.filter { $0.panel == touchscreen.id }
+            if !saved.isEmpty {
+                Text("Remembered apps").font(.headline)
+                ForEach(saved, id: \.self) { scope in
+                    LabeledContent(scope.description) {
+                        Button("Forget App") { requests.forget(scope) }
+                    }
+                }
             }
         }
     }

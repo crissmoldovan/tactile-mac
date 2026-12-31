@@ -7,11 +7,25 @@ An application may request the individual fingers on **one paired touchscreen** 
 ## Operator contract
 
 1. Place an unobstructed app window entirely within the paired, unmirrored display. Enable multi-finger behaviour in Tactile. Use the touch interface with exclusive access. An unknown, mouse-only or ambiguous source cannot be granted. A newly connected device may need a touch and lift before the input source is known.
-2. In that touchscreen’s settings, under **Direct touches**, choose the receiving app. The grant applies to the selected app identity and current mapping and expires after one session. No app is authorised at launch.
-3. Close Settings or move it clear of the controls. Bring the receiving window to the front and connect explicitly within one minute. Lift all fingers and wait for the ready callback before touching the controls. If setup, the gesture tester or a desktop gesture is using that panel, finish it first.
-4. To return to desktop input, disconnect in the receiving app or use **Stop direct touches**. Lift all fingers. After an interruption, repeat the grant and connection. A finger already on the glass must never acquire a different surface.
+2. Choose **Set Up Multi-Touch** in the app. Only Tactile can approve access. Check the signed identifier, team and display before choosing **Allow Once** or **Allow & Remember**. Declining leaves the pointer in use.
+3. Keep the receiving window in front. Lift all fingers and wait for the ready callback. If setup, the gesture tester or a desktop gesture is using that panel, finish it first.
+4. To return to desktop input, disconnect in the receiving app or use **Stop direct touches**. Lift all fingers. A finger already on the glass must never acquire a different surface. Under **Settings → touchscreen → Direct touches**, **Forget App** also removes the saved approval.
 
-## If Connect does not start a session
+## Guided setup
+
+The receiver owns its explanation and install button. The reference implementation is in `DirectSliderDemo/SliderPanel.swift`. Offer ordinary mouse operation if setup is declined. Link the Swift product below. Keep all setup and access decisions in native code.
+
+* Call `await DirectInstallation.check()` for local discovery. An untrusted or unreadable copy stops setup. For an older official copy, use `try await DirectInstallation.open()` and explain **Check for Updates**. Run discovery again after updating.
+* Only for `.missing`, explain that **Download & Install Tactile** installs for this account, then call `try await DirectInstallation.downloadAndInstall { stage in … }` from that button. Show checking, downloading, verifying, installing and opening. Report any error and let the operator retry. Cancelling the task before installation discards the staged download. No installation grants permission.
+* The installer uses the built-in HTTPS site and release archive, the updater’s redirect rules, size, digest and archive signature checks, Developer ID team and bundle identifier, notarization requirement and version checks. It requires a compatible 0.8.0 or later release. A private staging directory sits next to the destination. The quarantined app moves into place without replacing an existing entry. Launch verifies the destination again. There is no password field, privilege escalation or unattended update.
+* With a compatible copy, open it only if needed. Let the operator complete any Mac permission prompts and pairing in Tactile. Return to the original view and call `requestAccess(in:)` from the setup action. If pairing is incomplete, explain the required step and offer setup again. Never request Input Monitoring in the receiver.
+* On launch or a genuine return to the foreground with a key window, use `resumeIfAllowed(in:)` once if Tactile is running. It never prompts. A silent refusal means continue with ordinary input. Suppress automatic resume after a deliberate local Stop. Do not retry on a timer or on every disconnect.
+
+The separate setup listener authenticates the foreground process independently of the request payload. A version 1 setup request carries only the surface and whether to ask. An unknown silent request is refused. For an interactive request, Tactile shows the verified identity and display. Remembered approvals live in Tactile’s private data protection keychain group, separate from transferable settings. They match the team, signed identifier, running code hash, touchscreen identity and paired display UUID. Changed code requires fresh approval. When protected storage is unavailable, the one-session option remains. No portable permission token is issued.
+
+Approval authorizes only the requesting channel to register its original surface. The receiver has five seconds to regain focus. The same normal eligibility checks run again before any frame is delivered. For the manual alternative use **Choose an app…** in Tactile’s touchscreen settings and `start(in:)` in the receiver within one minute.
+
+## If manual Connect does not start a session
 
 The minute starts when Tactile grants access. **Waiting for the app** means the local listener is open. It does not confirm that an app has connected. A button click in the receiver has to reach its action handler, pass the local window checks and open the socket before either process can verify the other. The listener remains available if an incoming peer fails verification. Once a verified client connects, the listener closes and only that connection can finish registration.
 
@@ -58,7 +72,9 @@ final class SurfaceInput {
             if case .ended = status { self?.owners.removeAll() }
         })
 
-    func enable(in view: NSView) throws { try client.start(in: view) }
+    func enable(in view: NSView) throws { try client.requestAccess(in: view) }
+    func resume(in view: NSView) throws { try client.resumeIfAllowed(in: view) }
+    func connectManually(in view: NSView) throws { try client.start(in: view) }
     func disable() { client.stop() }
 
     private func apply(_ batch: DirectBatch) {
@@ -80,7 +96,7 @@ final class SurfaceInput {
 }
 ```
 
-* `start(in:)` can throw before a connection exists. Show **connecting** until `.ready(source)`. On `.ended(reason)`, invalidate any queued UI work, clear captures and return to ordinary interaction. Do not retry automatically. Call `stop()` before changing the layout, replacing controls or discarding the client.
+* All three connection methods can throw before a connection exists. Show **connecting** until `.ready(source)`. On `.ended(reason)`, invalidate any queued UI work, clear captures and return to ordinary interaction. Call `stop()` before changing the layout, replacing controls or discarding the client.
 * Each batch is atomic. `source.session` identifies this registration and mapping. `source.touchscreen` is an opaque panel token scoped to this grant, never a serial number. `source.display` is the current Core Graphics display ID. Key asynchronous work by session and contact ID. Retire the entire session on disconnect.
 * `point.id` lasts from down to lift or cancellation. A hardware ID can be reused. A new lifetime always gets a new ID. Never derive identity from array order, nearest position or slider index.
 * `point.position` is calibrated, oriented and normalized to the paired display, top-left origin, in 0…1. `position(inView:)` converts it to the registered view's normalized space. Multiply by logical view size once. Invert y only for a bottom-left coordinate system. Never use a visually compensated circle position as input.

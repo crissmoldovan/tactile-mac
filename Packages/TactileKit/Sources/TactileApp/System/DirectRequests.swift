@@ -1,0 +1,214 @@
+import AppKit
+import ApplicationServices
+import Observation
+import SwiftUI
+import TactileDirect
+import TactileScreens
+
+/// Separate from the manual one-shot listener. An authenticated setup connection
+/// has no access to input until the service has granted and rechecked the window.
+@MainActor @Observable
+final class DirectRequests {
+    static let shared = DirectRequests()
+    private let store = ApprovalStore()
+    private(set) var approvals = DirectApprovals()
+    private(set) var problem = ""
+    @ObservationIgnored private var listener: DirectListener?
+    @ObservationIgnored private var pending: DirectChannel?
+    @ObservationIgnored private var panel: NSPanel?
+    @ObservationIgnored private var activity: NSObjectProtocol?
+    @ObservationIgnored private weak var access: DirectAccess?
+
+    func start(_ service: DirectAccess) {
+        access = service
+        approvals = (try? store.read()) ?? DirectApprovals()
+        do {
+            listener = try DirectListener(setupRequest: { [weak self] channel in self?.receive(channel) })
+        } catch { problem = "Automatic setup isn’t available. Choose an app for one session instead." }
+    }
+
+    func shutdown() {
+        listener?.stop()
+        listener = nil
+        pending?.finish(.stopped)
+    }
+
+    func forget(_ scope: DirectApproval) {
+        if access?.approved == scope { access?.stop() }
+        pending?.finish(.stopped)
+        do {
+            var current = try store.read()
+            current.forget(scope)
+            try store.write(current)
+            approvals = current
+            problem = ""
+        } catch {
+            problem = "Access stopped, but the saved approval couldn’t be removed. Unlock the Mac and try again."
+        }
+    }
+
+    private func receive(_ channel: DirectChannel) {
+        guard pending == nil, access?.selected == nil else { channel.finish(.busy); return }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == channel.pid else {
+            channel.finish(.focus)
+            return
+        }
+        pending = channel
+        activity = ProcessInfo.processInfo.beginActivity(.userInitiatedAllowingIdleSystemSleep,
+                                                       reason: "Confirming a direct touch request")
+        channel.onEnd = { [weak self] _ in self?.clear() }
+        let began = ProcessInfo.processInfo.systemUptime
+        channel.onTick = { [weak channel] in
+            if ProcessInfo.processInfo.systemUptime - began > 2 { channel?.finish(.timeout) }
+        }
+        channel.onMessage = { [weak self, weak channel] message in
+            guard let self, let channel, case .setup(let surface, let interactive) = message,
+                  surface.valid else { channel?.finish(.invalid); return }
+            channel.onMessage = { [weak channel] _ in channel?.finish(.invalid) }
+            self.evaluate(channel, surface: surface, interactive: interactive)
+        }
+    }
+
+    private func evaluate(_ channel: DirectChannel, surface: DirectSurface, interactive: Bool) {
+        guard let access, access.selected == nil, let model = access.model,
+              let pipeline = model.directPipeline(on: surface.display), AXIsProcessTrusted(),
+              pipeline.driving.displayFrame == surface.screen else { channel.finish(.device); return }
+        let mapping = pipeline.driving
+        let display = mapping.mapping.display
+        let scope = DirectApproval(identifier: channel.identity.identifier, team: channel.identity.team,
+                                   signature: channel.signature, panel: pipeline.id, display: display.uuid)
+        // The Connect tap may still be fading. Check the real window before
+        // asking for permission, then repeat the checks during registration.
+        let began = ProcessInfo.processInfo.systemUptime
+        channel.onTick = { [weak self, weak channel, weak pipeline] in
+            guard let self, let channel, let pipeline, self.pending === channel,
+                  access.selected == nil, model.directPipeline(on: surface.display) === pipeline,
+                  pipeline.driving == mapping, AXIsProcessTrusted() else { channel?.finish(.device); return }
+            let elapsed = ProcessInfo.processInfo.systemUptime - began
+            let decision = DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: elapsed) {
+                _ = model.clearDirectOverlay(on: surface.display)
+                return WindowEligibility.live(surface, pid: channel.pid, points: [], blocked: { _ in })
+            }
+            switch decision {
+            case .waiting: return
+            case .refused(let reason): channel.finish(reason)
+            case .ready:
+                channel.onTick = nil
+                self.decide(channel, surface: surface, scope: scope, pipeline: pipeline, interactive: interactive)
+            }
+        }
+        channel.onTick?()
+    }
+
+    private func decide(_ channel: DirectChannel, surface: DirectSurface, scope: DirectApproval,
+                        pipeline: TouchPipeline, interactive: Bool) {
+        let saved = try? store.read()
+        if let saved { approvals = saved }
+        switch (saved ?? DirectApprovals()).decision(for: scope, interactive: interactive) {
+        case .refuse: channel.finish(.rejected)
+        case .allow: grant(channel, surface: surface, scope: scope, pipeline: pipeline)
+        case .ask:
+            let mapping = pipeline.driving
+            let began = ProcessInfo.processInfo.systemUptime
+            channel.onTick = { [weak self, weak channel, weak pipeline] in
+                guard let self, let pipeline, let channel,
+                      self.access?.model?.directPipeline(on: surface.display) === pipeline,
+                      self.access?.selected == nil, pipeline.driving == mapping,
+                      AXIsProcessTrusted() else { channel?.finish(.device); return }
+                if ProcessInfo.processInfo.systemUptime - began > 60 { channel.finish(.timeout) }
+                let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                if pid != getpid() && pid != channel.pid { channel.finish(.focus) }
+            }
+            let alert = ApprovalPanel(contentRect: NSRect(x: 0, y: 0, width: 490, height: 260),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+            alert.title = "Tactile • Direct touches"
+            alert.isReleasedWhenClosed = false
+            let caller = NSRunningApplication(processIdentifier: channel.pid)
+            let prompt = ApprovalView(name: caller?.localizedName ?? scope.identifier,
+                                      display: mapping.mapping.display.name, scope: scope,
+                                      canRemember: saved != nil && !scope.display.isEmpty) {
+                [weak self, weak channel, weak pipeline] choice in
+                guard let self, let channel, let pipeline, self.pending === channel,
+                      self.panel?.isKeyWindow == true, NSApp.isActive else { return }
+                channel.onTick?()
+                guard self.pending === channel else { return }
+                if choice == .deny { channel.finish(.rejected); return }
+                if choice == .remember {
+                    do {
+                        var current = try self.store.read()
+                        current.apply(choice, to: scope)
+                        try self.store.write(current)
+                        self.approvals = current
+                        self.problem = ""
+                    } catch {
+                        self.problem = "Couldn’t save access. Try again with Allow Once."
+                        channel.finish(.rejected)
+                        return
+                    }
+                }
+                self.grant(channel, surface: surface, scope: scope, pipeline: pipeline)
+                caller?.activate(options: [])
+            }
+            let content = NSHostingView(rootView: prompt)
+            alert.contentView = content
+            alert.setContentSize(content.fittingSize)
+            panel = alert
+            alert.center()
+            NSApp.activate()
+            alert.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func grant(_ channel: DirectChannel, surface: DirectSurface, scope: DirectApproval,
+                       pipeline: TouchPipeline) {
+        guard let access, access.selected == nil, pending === channel,
+              access.model?.directPipeline(on: surface.display) === pipeline else {
+            channel.finish(.device)
+            return
+        }
+        channel.onEnd = nil
+        channel.onTick = nil
+        clear()
+        access.approve(channel, scope: scope, pipeline: pipeline, expected: surface)
+    }
+
+    private func clear() {
+        pending = nil
+        panel?.orderOut(nil)
+        panel = nil
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+    }
+}
+
+private final class ApprovalPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+private struct ApprovalView: View {
+    let name: String
+    let display: String
+    let scope: DirectApproval
+    let canRemember: Bool
+    let choose: (DirectApprovals.Choice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text("Allow \(name) on \(display)?").font(.title2).bold().lineLimit(2)
+            Text(verbatim: scope.description).font(.callout.monospaced()).textSelection(.enabled)
+            Text("This app can receive individual touches while its controls are visible and in front. Switching apps stops delivery.")
+            Text(canRemember ? "Remember access to reconnect next time. You can forget the app in Settings."
+                             : "Remembering access is unavailable. You can allow this session only.")
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Don’t Allow") { choose(.deny) }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Allow Once") { choose(.once) }
+                Button("Allow & Remember") { choose(.remember) }.disabled(!canRemember)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(24)
+        .frame(width: 500)
+    }
+}

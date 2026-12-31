@@ -74,7 +74,7 @@ public enum DirectStatus: Equatable, Sendable {
     case ended(DirectEnd)
 }
 
-/// Retain one per receiving window. Start only from an explicit app action.
+/// Retain one per receiving window. Only resume a remembered grant on activation.
 /// Stop before replacing controls, changing modes or dismissing the surface.
 @MainActor
 public final class DirectClient {
@@ -96,6 +96,62 @@ public final class DirectClient {
         let registration = try DirectSurface.read(view)
         directLog.notice("Client window and surface validated")
         let link = try DirectChannel.connect()
+        try register(link, in: view, registration: registration)
+    }
+
+    /// Ask Tactile to present approval for the foreground control. Call from a user action.
+    public func requestAccess(in view: NSView) throws {
+        try setup(in: view, interactive: true)
+    }
+
+    /// Call once when the control becomes active. Never prompts or installs.
+    public func resumeIfAllowed(in view: NSView) throws {
+        try setup(in: view, interactive: false)
+    }
+
+    private func setup(in view: NSView, interactive: Bool) throws {
+        guard channel == nil else { throw DirectEnd.busy }
+        let original = try DirectSurface.read(view)
+        let link = try DirectChannel.connect(setup: true)
+        channel = link
+        let began = ProcessInfo.processInfo.systemUptime
+        link.onEnd = { [weak self] reason in self?.ended(reason) }
+        link.onTick = { [weak link, weak view] in
+            if view?.window == nil || ProcessInfo.processInfo.systemUptime - began > 65 {
+                link?.finish(.timeout)
+            }
+        }
+        link.onMessage = { [weak self, weak link, weak view] packet in
+            guard let self, let link, let view, case .approved = packet else {
+                link?.finish(.invalid)
+                return
+            }
+            // Tactile can briefly take focus for its own approval panel. No
+            // frames are accepted until the exact original view is key again.
+            link.onMessage = { [weak link] _ in link?.finish(.invalid) }
+            let approved = ProcessInfo.processInfo.systemUptime
+            link.onTick = { [weak self, weak link, weak view] in
+                guard let self, let link, let view,
+                      ProcessInfo.processInfo.systemUptime - approved < 5 else {
+                    link?.finish(.focus)
+                    return
+                }
+                guard NSApp.isActive, view.window?.isKeyWindow == true else { return }
+                do {
+                    guard try DirectSurface.read(view) == original else { throw DirectEnd.geometry }
+                    try self.register(link, in: view, registration: original)
+                } catch { link.finish(error as? DirectEnd ?? .invalid) }
+            }
+            link.onTick?()
+        }
+        guard link.send(.setup(original, interactive: interactive)) else {
+            link.finish(.transport, notify: false)
+            throw DirectEnd.transport
+        }
+        status(.connecting)
+    }
+
+    private func register(_ link: DirectChannel, in view: NSView, registration: DirectSurface) throws {
         self.view = view
         surface = registration
         channel = link

@@ -279,6 +279,10 @@ above_served_build() {  # above_served_build <build> <the site's answer from /ap
     build_is_newer "$1" "$served" || return 1
 }
 
+approval_identity() {  # expected app ID, signed app ID, first keychain access group
+    [[ -n "$1" && "$1" == "$2" && "$1" == "$3" ]]
+}
+
 # Sourced (by install-signing-tests.sh and release-settings-tests.sh), it stops here, having only
 # defined what is above.
 (return 0 2> /dev/null) && return 0
@@ -646,6 +650,7 @@ else
 fi
 
 step "Checking the Developer ID identity"
+[[ -n "${TACTILE_DIRECT_PROFILE:-}" ]] || fail "Set TACTILE_DIRECT_PROFILE to the installed Developer ID provisioning profile name for this app. See Tools/RELEASING.md."
 identities="$(security find-identity -v -p codesigning 2> /dev/null)" || identities=""
 if grep -qF "\"$IDENTITY\"" <<< "$identities"; then
     info "In the keychain: $IDENTITY"
@@ -791,7 +796,8 @@ if ! TMPDIR="$work/tmp/" xcodebuild archive \
         -project "$src/Tactile.xcodeproj" -scheme Tactile -configuration Release \
         -destination 'generic/platform=macOS' -archivePath "$archive" -derivedDataPath "$work/DerivedData" \
         CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$signing_identity" DEVELOPMENT_TEAM="$TEAM_ID" \
-        PROVISIONING_PROFILE_SPECIFIER= OTHER_CODE_SIGN_FLAGS=--timestamp \
+        PROVISIONING_PROFILE_SPECIFIER="$TACTILE_DIRECT_PROFILE" CODE_SIGN_ENTITLEMENTS=Tactile/Release.entitlements \
+        OTHER_CODE_SIGN_FLAGS=--timestamp \
         CURRENT_PROJECT_VERSION="$build" > "$logs/xcodebuild-archive.log" 2>&1; then
     errors="$(grep -E 'error:|ARCHIVE FAILED' "$logs/xcodebuild-archive.log" | head -n 20 || true)"
     if [[ -n "$errors" ]]; then printf '\n%s\n' "$errors" >&2; else printf '\n' >&2; tail -n 30 "$logs/xcodebuild-archive.log" >&2; fi
@@ -837,6 +843,11 @@ fi
 info "Entitlements: no get-task-allow, no sandbox"
 app_hash="$(cdhash "$app")"
 [[ -n "$app_hash" ]] || fail "Could not read the app's code directory hash."
+
+[[ -f "$app/Contents/embedded.provisionprofile" ]] || fail "The Developer ID provisioning profile is missing."
+approval_identity "$TEAM_ID.$BUNDLE_ID" "$(plist_value "$entitlements" com.apple.application-identifier)" \
+    "$(plist_value "$entitlements" keychain-access-groups:0)" || fail "The signed app lacks its private approval group."
+[[ -z "$(plist_value "$entitlements" keychain-access-groups:1)" ]] || fail "Unexpected shared keychain group."
 
 step "Checking the app's update settings: update key $key_id, and $UPDATE_SITE"
 # The values the app trusts are in its Info.plist (TactileUpdateKeys, TactileUpdateBaseURL), read here

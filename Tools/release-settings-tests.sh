@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the two settings release.sh takes from the environment:
+# Tests the release settings, including the private app identity used for approval storage:
 #   - TACTILE_RELEASE_REPO, the GitHub repository a release is published to: owner/name, by default
 #     crissmoldovan/tactile-mac; anything else is refused before anything is built;
 #   - TACTILE_BUILD_OFFSET, a whole number added to git rev-list --count HEAD to make the build
@@ -38,6 +38,11 @@ in_release() {  # in_release <command...>: runs it in a new bash that has source
 # shellcheck disable=SC2016  # expanded by eval in the bash that sourced release.sh
 check "sourcing release.sh runs none of it" \
     in_release eval '[[ -z "${dry_run+set}${notes_file+set}${work+set}" && -z "$(trap -p EXIT)" ]]'
+
+check "approval storage uses the app's own group" in_release approval_identity "TEAM.example.app" "TEAM.example.app" "TEAM.example.app"
+check "missing keychain access refused" not in_release approval_identity "TEAM.example.app" "TEAM.example.app" ""
+check "unrelated group refused" not in_release approval_identity "TEAM.example.app" "TEAM.example.app" "TEAM.other"
+check "another app ID refused" not in_release approval_identity "TEAM.example.app" "TEAM.other" "TEAM.example.app"
 
 # --- TACTILE_RELEASE_REPO -----------------------------------------------------------------------
 
