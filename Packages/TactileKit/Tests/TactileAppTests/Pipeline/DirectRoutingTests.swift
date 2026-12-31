@@ -10,6 +10,73 @@ import TactileScreens
 
 @MainActor
 final class DirectRoutingTests: XCTestCase {
+    private func interruptedPanel() throws -> SliderPanel {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        let window = try XCTUnwrap(panel.prepareSliderLayout().window)
+        XCTAssertFalse(window.isVisible)
+        panel.handle(.connecting)
+        panel.handle(.ready(DirectSource(touchscreen: UUID(), display: 7)))
+        panel.handle(.ended(.timeout))
+        return panel
+    }
+
+    func testStopDuringRetryCancelsWorkAndPreventsActivationFromReconnecting() throws {
+        let panel = try interruptedPanel()
+        defer { panel.toggle.window?.close() }
+        let retry = try XCTUnwrap(panel.scheduledReturn)
+        let moved = Notification(name: NSWindow.didMoveNotification)
+        panel.windowDidMove(moved)
+        XCTAssertTrue(panel.scheduledReturn === retry)
+        XCTAssertFalse(retry.isCancelled)
+        XCTAssertEqual(panel.toggle.title, "Stop")
+        XCTAssertTrue(panel.statusText.contains("Stop"))
+        XCTAssertTrue(panel.toggle.isEnabled)
+        XCTAssertFalse(panel.setupButton.isEnabled)
+        panel.toggle.performClick(nil)
+        XCTAssertTrue(retry.isCancelled)
+        XCTAssertNil(panel.scheduledReturn)
+        XCTAssertEqual(panel.statusText, SliderPanel.endHint(.stopped))
+        XCTAssertEqual(panel.toggle.title, "Use Manual Grant")
+        XCTAssertEqual(panel.setupButton.title, "Reconnect")
+        XCTAssertTrue(panel.setupButton.isEnabled)
+        panel.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        panel.windowDidMove(moved)
+        XCTAssertNil(panel.scheduledReturn)
+    }
+
+    func testFocusLossCancelsRetryButAllowsANewForegroundReturn() throws {
+        for resignKey in [true, false] {
+            let panel = try interruptedPanel()
+            defer { panel.toggle.window?.close() }
+            let retry = try XCTUnwrap(panel.scheduledReturn)
+            if resignKey {
+                panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+            } else {
+                panel.applicationDidResignActive(Notification(name: NSApplication.didResignActiveNotification))
+            }
+            XCTAssertTrue(retry.isCancelled)
+            XCTAssertNil(panel.scheduledReturn)
+            XCTAssertEqual(panel.statusText, SliderPanel.endHint(.focus))
+            XCTAssertTrue(panel.setupButton.isEnabled)
+            panel.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+            XCTAssertNotNil(panel.scheduledReturn)
+            panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        }
+    }
+
+    func testDelayedReturnToHiddenWindowClearsStopWithoutOpeningAChannel() throws {
+        let panel = try interruptedPanel()
+        defer { panel.toggle.window?.close() }
+        let retry = try XCTUnwrap(panel.scheduledReturn)
+        defer { retry.cancel() }
+        retry.perform()
+        XCTAssertNil(panel.scheduledReturn)
+        XCTAssertEqual(panel.toggle.title, "Use Manual Grant")
+        XCTAssertEqual(panel.statusText, SliderPanel.endHint(.focus))
+        XCTAssertTrue(panel.setupButton.isEnabled)
+    }
+
     func testSliderSurfaceIsFullyVisibleInUnpresentedLayout() throws {
         _ = NSApplication.shared
         let panel = SliderPanel()

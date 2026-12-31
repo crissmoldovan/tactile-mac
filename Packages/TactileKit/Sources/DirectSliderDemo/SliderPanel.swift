@@ -16,7 +16,15 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var silent = false
     private var requestingApproval = false
     private var recovery = SliderRecovery()
-    private var scheduledReturn: DispatchWorkItem?
+    private(set) var scheduledReturn: DispatchWorkItem?
+    private enum Connection { case idle, waitingToRetry, running }
+    private var connection: Connection = .idle {
+        didSet {
+            toggle.title = connection == .idle ? Self.manualTitle : "Stop"
+            toggle.toolTip = connection == .idle ? Self.manualHint : nil
+            setupButton.isEnabled = connection == .idle && setupTask == nil
+        }
+    }
     var statusText: String { label.stringValue }
     private static let manualTitle = "Use Manual Grant"
     private(set) lazy var toggle: NSButton = ConnectButton(title: SliderPanel.manualTitle, target: self, action: #selector(connect))
@@ -25,13 +33,12 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         self.tracks.bank.apply(batch) { self.client.position(inView: $0) }
         self.tracks.needsDisplay = true
         self.label.stringValue = "Direct • \(self.tracks.bank.owners.count) captured"
-    }, onStatus: { [weak self] status in
-        guard let self else { return }
+    }, onStatus: { [weak self] status in self?.handle(status) })
+
+    func handle(_ status: DirectStatus) {
         switch status {
         case .connecting:
-            self.toggle.title = "Stop"
-            self.toggle.toolTip = nil
-            self.setupButton.isEnabled = false
+            connection = .running
             if self.silent {
                 self.label.stringValue = "Reconnecting… Finish your current gesture."
                 return
@@ -47,9 +54,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .ended(let reason):
             self.tracks.bank.reset()
             self.tracks.needsDisplay = true
-            self.toggle.title = Self.manualTitle
-            self.toggle.toolTip = Self.manualHint
-            self.setupButton.isEnabled = true
+            connection = .idle
             let wasConnected = self.recovery.wasConnected
             self.recovery.ended(reason, silent: self.silent)
             self.setupButton.title = self.recovery.button
@@ -57,14 +62,14 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
                 : self.requestingApproval ? Self.setupHint(reason) : Self.endHint(reason, wasConnected: wasConnected)
             self.requestingApproval = false
             self.silent = false
-            if self.recovery.consumeRetry() {
-                if reason == .timeout {
-                    self.label.stringValue = "Reconnecting… Lift your fingers before the next drag."
-                }
-                self.scheduleReturn(after: self.recovery.retryDelay)
+            if recovery.consumeRetry() {
+                label.stringValue = reason == .leftControls
+                    ? "A finger left the sliders. Lift your fingers to resume."
+                    : "Reconnecting… Choose Stop to cancel."
+                scheduleReturn(retryAfter: recovery.retryDelay)
             }
         }
-    })
+    }
 
     private static let manualHint = "Only for a one-session grant already made in Tactile Settings."
 
@@ -166,8 +171,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc private func setup() {
-        guard setupTask == nil, toggle.title != "Stop" else { return }
-        scheduledReturn?.cancel()
+        guard setupTask == nil, connection == .idle else { return }
+        cancelReturn()
         if recovery.offersReconnect {
             recovery.userStarted()
             resume()
@@ -182,7 +187,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
             defer {
                 self.setupTask = nil
                 self.toggle.isEnabled = true
-                self.setupButton.isEnabled = self.toggle.title != "Stop"
+                self.setupButton.isEnabled = self.connection == .idle
             }
             let state = await DirectInstallation.check()
             guard !Task.isCancelled else { return }
@@ -272,43 +277,68 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func windowDidDeminiaturize(_ notification: Notification) { scheduleReturn() }
 
     public func windowDidResignKey(_ notification: Notification) {
-        scheduledReturn?.cancel()
+        cancelReturn()
     }
 
     public func applicationDidResignActive(_ notification: Notification) {
-        scheduledReturn?.cancel()
+        cancelReturn()
     }
 
-    private func scheduleReturn(after delay: TimeInterval = 0.1) {
+    private func cancelReturn(_ reason: DirectEnd = .focus) {
         scheduledReturn?.cancel()
+        scheduledReturn = nil
+        // Between attempts there is no client channel to emit an end.
+        if connection == .waitingToRetry { handle(.ended(reason)) }
+    }
+
+    private func scheduleReturn(retryAfter delay: TimeInterval? = nil) {
+        // A window move can reach the delegate before it ends the channel.
+        // Check running at execution, but never shorten a scheduled retry.
+        guard connection != .waitingToRetry, recovery.canReturn else { return }
+        scheduledReturn?.cancel()
+        if delay != nil { connection = .waitingToRetry }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.setupTask == nil, self.window.isKeyWindow,
-                  self.window.attachedSheet == nil, !self.window.inLiveResize,
-                  self.recovery.canReturn, self.toggle.title != "Stop" else { return }
-            if self.requestOnReturn {
+            guard let self else { return }
+            self.scheduledReturn = nil
+            guard self.connection != .running, self.recovery.canReturn else { return }
+            guard self.setupTask == nil, self.window.isKeyWindow,
+                  self.window.attachedSheet == nil, !self.window.inLiveResize else {
+                self.cancelReturn()
+                return
+            }
+            if self.requestOnReturn && delay == nil {
                 guard NSApp.isActive else { return }
                 self.request()
                 return
             }
-            guard DirectInstallation.isRunning else { return }
+            guard DirectInstallation.isRunning else {
+                self.cancelReturn(.transport)
+                return
+            }
             self.resume()
         }
         scheduledReturn = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (delay ?? 0.1), execute: work)
     }
 
     private func resume() {
         silent = true
         do { try client.resumeIfAllowed(in: tracks) }
         catch {
+            if connection == .waitingToRetry {
+                handle(.ended(error as? DirectEnd ?? .transport))
+                return
+            }
             silent = false
             label.stringValue = Self.resumeHint(error as? DirectEnd ?? .transport)
         }
     }
 
     @objc private func connect() {
-        scheduledReturn?.cancel()
-        if toggle.title == "Stop" { client.stop(); return }
+        let previous = connection
+        cancelReturn(.stopped)
+        if previous == .waitingToRetry { return }
+        if previous == .running { client.stop(); return }
         recovery.userStarted()
         directLog.notice("Manual grant action received")
         do { try client.start(in: tracks) }
@@ -322,7 +352,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     public func applicationWillTerminate(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        scheduledReturn?.cancel()
+        cancelReturn(.stopped)
         setupTask?.cancel()
         client.stop()
     }
