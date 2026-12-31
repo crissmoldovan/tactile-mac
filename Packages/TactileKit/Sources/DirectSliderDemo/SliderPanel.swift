@@ -106,6 +106,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
     }
 
     static func endHint(_ reason: DirectEnd) -> String {
+        if reason == .focus { return "Paused. Return to this window to reconnect if you saved access." }
         if reason == .busy { return "Connection took too long. Please choose this app again." }
         if reason == .device { return "Check the display and touch settings in Tactile." }
         if reason == .covered { return "Lift fingers. " + connectionHint(reason) }
@@ -215,9 +216,12 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
 
     public func applicationDidBecomeActive(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.setupTask == nil, self.window.isKeyWindow,
+            guard let self, self.setupTask == nil, NSApp.isActive,
                   self.toggle.title != "Stop", !self.stoppedByButton else { return }
-            if self.requestOnReturn { self.request(); return }
+            if self.requestOnReturn {
+                if self.window.isKeyWindow { self.request() }
+                return
+            }
             guard DirectInstallation.isRunning else { return }
             self.silent = true
             do { try self.client.resumeIfAllowed(in: self.tracks) }

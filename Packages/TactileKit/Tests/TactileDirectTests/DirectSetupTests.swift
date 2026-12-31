@@ -5,6 +5,48 @@ import TactileUpdates
 @testable import TactileDirect
 
 final class DirectSetupTests: XCTestCase {
+    func testEarlyKeyWindowWaitsForVisibilityAndFrontmostApp() {
+        var activation = DirectActivation()
+        XCTAssertEqual(activation.check(elapsed: 0.002, active: true, key: true,
+                                         visible: false, frontmost: true), .wait)
+        XCTAssertEqual(activation.check(elapsed: 0.025, active: true, key: true,
+                                         visible: true, frontmost: false), .wait)
+        XCTAssertEqual(activation.check(elapsed: 0.050, active: true, key: true,
+                                         visible: true, frontmost: true), .wait)
+        XCTAssertEqual(activation.check(elapsed: 0.099, active: true, key: true,
+                                         visible: true, frontmost: true), .wait)
+        XCTAssertEqual(activation.check(elapsed: 0.101, active: true, key: true,
+                                         visible: true, frontmost: true), .connect)
+        XCTAssertEqual(activation.check(elapsed: 0.125, active: true, key: true,
+                                         visible: true, frontmost: true), .cancel)
+    }
+
+    func testEveryReadinessSignalMustStayStableBeforeResume() {
+        for missing in 0..<3 {
+            var activation = DirectActivation()
+            XCTAssertEqual(activation.check(elapsed: 0, active: true, key: true,
+                                             visible: true, frontmost: true), .wait)
+            XCTAssertEqual(activation.check(elapsed: 0.04, active: true, key: missing != 0,
+                                             visible: missing != 1, frontmost: missing != 2), .wait)
+            XCTAssertEqual(activation.check(elapsed: 0.07, active: true, key: true,
+                                             visible: true, frontmost: true), .wait)
+            XCTAssertEqual(activation.check(elapsed: 0.13, active: true, key: true,
+                                             visible: true, frontmost: true), .connect)
+        }
+    }
+
+    func testActivationStopsAtDeadlineOrOnResignEvenIfFocusReturns() {
+        for end in [0.08, 0.5] {
+            var activation = DirectActivation()
+            XCTAssertEqual(activation.check(elapsed: 0, active: true, key: true,
+                                             visible: true, frontmost: true), .wait)
+            XCTAssertEqual(activation.check(elapsed: end, active: end == 0.5, key: true,
+                                             visible: true, frontmost: true), .cancel)
+            XCTAssertEqual(activation.check(elapsed: end + 0.01, active: true, key: true,
+                                             visible: true, frontmost: true), .cancel)
+        }
+    }
+
     func testNotarizedReleaseRequirementCompiles() {
         let clause = DirectInstallation.signature.requirement
         XCTAssertTrue(clause.hasSuffix(" and notarized"))

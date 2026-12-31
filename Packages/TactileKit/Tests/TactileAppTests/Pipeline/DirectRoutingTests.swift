@@ -77,6 +77,8 @@ final class DirectRoutingTests: XCTestCase {
     }
 
     func testSetupExplainsDismissalWithoutSuggestingAManualGrant() {
+        XCTAssertTrue(SliderPanel.endHint(.focus).contains("Return to this window"))
+        XCTAssertFalse(SliderPanel.endHint(.focus).contains("Lift"))
         for reason in [DirectEnd.rejected, .focus, .timeout] {
             let hint = SliderPanel.setupHint(reason)
             XCTAssertTrue(hint.contains("one minute"))

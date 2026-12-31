@@ -194,9 +194,17 @@ package final class DirectListener {
                 } else {
                     var token = audit_token_t()
                     guard let app = NSWorkspace.shared.frontmostApplication,
-                          TDPeer(socket, &token) == app.processIdentifier,
-                          let url = app.bundleURL, let caller = try? AppIdentity(application: url),
-                          caller.identifier == app.bundleIdentifier else { close(socket); return }
+                          TDPeer(socket, &token) == app.processIdentifier else {
+                        directLog.notice("Setup refused before authentication: caller not frontmost")
+                        close(socket)
+                        return
+                    }
+                    guard let url = app.bundleURL, let caller = try? AppIdentity(application: url),
+                          caller.identifier == app.bundleIdentifier else {
+                        directLog.notice("Setup refused before authentication: app identity unavailable")
+                        close(socket)
+                        return
+                    }
                     identity = caller
                 }
                 guard let channel = try? DirectChannel(fd: socket, identity: identity) else {

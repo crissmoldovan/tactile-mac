@@ -74,6 +74,33 @@ public enum DirectStatus: Equatable, Sendable {
     case ended(DirectEnd)
 }
 
+/// AppKit can announce activation before occlusion and the workspace's
+/// frontmost PID agree. Wait locally, without sending speculative requests.
+struct DirectActivation {
+    enum Decision: Equatable { case wait, connect, cancel }
+    private var readySince: TimeInterval?
+    private var finished = false
+
+    mutating func check(elapsed: TimeInterval, active: Bool, key: Bool, visible: Bool,
+                        frontmost: Bool) -> Decision {
+        guard !finished, active, elapsed >= 0, elapsed < 0.5 else {
+            finished = true
+            return .cancel
+        }
+        guard key, visible, frontmost else {
+            readySince = nil
+            return .wait
+        }
+        guard let since = readySince else {
+            readySince = elapsed
+            return .wait
+        }
+        guard elapsed - since >= 0.05 else { return .wait }
+        finished = true
+        return .connect
+    }
+}
+
 /// Retain one per receiving window. Only resume a remembered grant on activation.
 /// Stop before replacing controls, changing modes or dismissing the surface.
 @MainActor
@@ -82,6 +109,7 @@ public final class DirectClient {
     private var surface: DirectSurface?
     private var receiver: DirectReceiver?
     private var channel: DirectChannel?
+    private var pendingResume: Task<Void, Never>?
     private var observations: [NSObjectProtocol] = []
     private let batch: (DirectBatch) -> Void
     private let status: (DirectStatus) -> Void
@@ -92,7 +120,7 @@ public final class DirectClient {
     }
 
     public func start(in view: NSView) throws {
-        guard channel == nil else { throw DirectEnd.busy }
+        guard channel == nil, pendingResume == nil else { throw DirectEnd.busy }
         let registration = try DirectSurface.read(view)
         directLog.notice("Client window and surface validated")
         let link = try DirectChannel.connect()
@@ -104,13 +132,57 @@ public final class DirectClient {
         try setup(in: view, interactive: true)
     }
 
-    /// Call once when the control becomes active. Never prompts or installs.
+    /// Call once on foreground activation. The window has up to half a second
+    /// to settle. Completion arrives through onStatus. Never prompts or installs.
     public func resumeIfAllowed(in view: NSView) throws {
-        try setup(in: view, interactive: false)
+        guard channel == nil, pendingResume == nil else { throw DirectEnd.busy }
+        guard let window = view.window, NSApp.isActive, !window.isMiniaturized,
+              window.attachedSheet == nil else { throw DirectEnd.focus }
+        let began = ProcessInfo.processInfo.systemUptime
+        let center = NotificationCenter.default
+        let invalidations: [(Notification.Name, NSWindow?)] = [
+            (NSWindow.didResignKeyNotification, window), (NSWindow.willCloseNotification, window),
+            (NSApplication.didResignActiveNotification, nil), (NSApplication.didChangeScreenParametersNotification, nil)
+        ]
+        for (name, object) in invalidations {
+            observations.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.endSession(.focus) }
+            })
+        }
+        pendingResume = Task { [weak self, weak view, weak window] in
+            var activation = DirectActivation()
+            while !Task.isCancelled {
+                guard let window, let view, view.window === window,
+                      !window.isMiniaturized, window.attachedSheet == nil else {
+                    self?.endSession(.focus)
+                    return
+                }
+                let decision = activation.check(
+                    elapsed: ProcessInfo.processInfo.systemUptime - began,
+                    active: NSApp.isActive, key: window.isKeyWindow,
+                    visible: window.isVisible && window.occlusionState.contains(.visible),
+                    frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid())
+                switch decision {
+                case .wait:
+                    do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+                case .cancel:
+                    directLog.notice("Automatic setup cancelled before window readiness")
+                    self?.endSession(.focus)
+                    return
+                case .connect:
+                    guard let self, !Task.isCancelled else { return }
+                    self.pendingResume = nil
+                    do { try self.setup(in: view, interactive: false) }
+                    catch { self.ended(error as? DirectEnd ?? .transport) }
+                    return
+                }
+            }
+        }
+        status(.connecting)
     }
 
     private func setup(in view: NSView, interactive: Bool) throws {
-        guard channel == nil else { throw DirectEnd.busy }
+        guard channel == nil, pendingResume == nil else { throw DirectEnd.busy }
         let original = try DirectSurface.read(view)
         let link = try DirectChannel.connect(setup: true)
         channel = link
@@ -151,13 +223,20 @@ public final class DirectClient {
         }
         guard link.send(.setup(original, interactive: interactive)) else {
             link.finish(.transport, notify: false)
-            throw DirectEnd.transport
+            // A deferred resume already reported the failure through onEnd.
+            if interactive { throw DirectEnd.transport }
+            return
         }
-        if interactive { directLog.notice("Interactive setup request sent") }
-        status(.connecting)
+        if interactive {
+            directLog.notice("Interactive setup request sent")
+            status(.connecting)
+        } else {
+            directLog.notice("Automatic setup request sent after window readiness")
+        }
     }
 
     private func register(_ link: DirectChannel, in view: NSView, registration: DirectSurface) throws {
+        removeObservations()
         self.view = view
         surface = registration
         channel = link
@@ -188,9 +267,20 @@ public final class DirectClient {
     /// Convert a batch point to the registered view's 0...1 top-left space.
     public func position(inView point: DirectPoint) -> CGPoint? { surface?.relative(point.position) }
 
-    public func stop() { channel?.finish(.stopped) }
+    public func stop() { endSession(.stopped) }
+
+    private func endSession(_ reason: DirectEnd) {
+        if let pendingResume {
+            pendingResume.cancel()
+            self.pendingResume = nil
+            ended(reason)
+        } else {
+            channel?.finish(reason)
+        }
+    }
 
     deinit {
+        pendingResume?.cancel()
         for token in observations { NotificationCenter.default.removeObserver(token) }
     }
 
@@ -221,9 +311,13 @@ public final class DirectClient {
         }
     }
 
-    private func ended(_ reason: DirectEnd) {
+    private func removeObservations() {
         for token in observations { NotificationCenter.default.removeObserver(token) }
         observations.removeAll()
+    }
+
+    private func ended(_ reason: DirectEnd) {
+        removeObservations()
         if let changes = receiver?.cancel(reason, now: ProcessInfo.processInfo.systemUptime), !changes.events.isEmpty {
             batch(changes)
         }
