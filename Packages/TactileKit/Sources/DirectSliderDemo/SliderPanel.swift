@@ -62,12 +62,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
             self.recovery.ended(reason, silent: self.silent)
             connection = recovery.awaitingFocus ? .standby : .idle
             self.setupButton.title = self.recovery.button
-            if reason == .transport && silent && !recovery.offersReconnect {
-                label.stringValue = "Tap this screen once, then choose Set Up Multi-Touch."
-            } else {
-                label.stringValue = silent ? Self.resumeHint(reason)
-                    : requestingApproval ? Self.setupHint(reason) : Self.endHint(reason, wasConnected: wasConnected)
-            }
+            label.stringValue = silent ? Self.resumeHint(reason)
+                : requestingApproval ? Self.setupHint(reason) : Self.endHint(reason, wasConnected: wasConnected)
             self.requestingApproval = false
             self.silent = false
             if recovery.consumeRetry() {
@@ -433,9 +429,6 @@ struct SliderRecovery {
         switch reason {
         case .focus, .rejected, .firstTouch: offersReconnect = false
         case .invalid: offersReconnect = wasConnected
-        // A cold silent probe may lose the driver's final first-touch
-        // refusal when the socket closes. Keep explicit setup reachable.
-        case .transport: offersReconnect = !silent || returning
         default: offersReconnect = true
         }
         wasConnected = false

@@ -20,7 +20,7 @@ let package = Package(
         .target(name: "DirectSliderDemo", dependencies: ["TactileDirect"]),
         .target(name: "DirectPeer", linkerSettings: [.linkedLibrary("bsm")]),
         .target(name: "TactileDirect", dependencies: ["DirectPeer", "TactileUpdates"]),
-        .testTarget(name: "TactileDirectTests", dependencies: ["TactileDirect", "TactileUpdates"]),
+        .testTarget(name: "TactileDirectTests", dependencies: ["TactileDirect", "TactileUpdates", "DirectPeer"]),
         .target(name: "TactileGestures"),
         .target(name: "TactileOutput", dependencies: ["TactileGestures"]),
         .target(name: "TactileReading"),

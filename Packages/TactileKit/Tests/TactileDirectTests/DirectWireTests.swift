@@ -1,8 +1,73 @@
 import CoreGraphics
+import Darwin
+import DirectPeer
 import XCTest
 @testable import TactileDirect
 
 final class DirectWireTests: XCTestCase {
+    @MainActor
+    func testFinalReasonsRemainVerifiableAfterSenderStopsReading() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(String(UUID().uuidString.prefix(12)), isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("s").path
+        let listener = TDOpen(path, 1)
+        guard listener >= 0 else { return XCTFail("Could not open private test listener") }
+        defer { TDUnlink(path, listener); close(listener) }
+        var closed: [XCTestExpectation] = []
+        var watchers: [DispatchSourceRead] = []
+        defer { for watcher in watchers { watcher.cancel() } }
+        for reason in [DirectEnd.firstTouch, .rejected, .busy, .focus, .stopped] {
+            let data = try Wire.encode(.end(reason))
+            let client = TDOpen(path, 0)
+            guard client >= 0 else { return XCTFail("Could not connect local test socket") }
+            let watcher = DispatchSource.makeReadSource(fileDescriptor: client, queue: .main)
+            watcher.setCancelHandler { close(client) }
+            watchers.append(watcher)
+            defer { watcher.resume() }
+            let server = TDAccept(listener)
+            guard server >= 0 else { return XCTFail("Could not accept local test socket") }
+            let closer = DirectSocketClose()
+            var token = audit_token_t()
+            XCTAssertEqual(TDPeer(client, &token), getpid())
+            let before = withUnsafeBytes(of: token) { Data($0) }
+            closer.sentEnd = data.withUnsafeBytes { Darwin.send(server, $0.baseAddress, $0.count, 0) == $0.count }
+            closer.readerCancelled(server)
+            XCTAssertTrue(closer.sentEnd)
+
+            var bytes = [UInt8](repeating: 0, count: data.count)
+            let count = Darwin.recv(client, &bytes, bytes.count, 0)
+            XCTAssertEqual(count, data.count)
+            XCTAssertEqual(TDPeer(client, &token), getpid())
+            XCTAssertEqual(withUnsafeBytes(of: token) { Data($0) }, before)
+            var wire = Wire()
+            let messages = try wire.append(Data(bytes))
+            guard case .end(let received) = messages.first else { return XCTFail("Lost final reason") }
+            XCTAssertEqual(received, reason)
+            let eof = expectation(description: "Peer closes after sending \(reason)")
+            closed.append(eof)
+            watcher.setEventHandler {
+                watcher.cancel()
+                var byte: UInt8 = 0
+                XCTAssertEqual(Darwin.recv(client, &byte, 1, 0), 0)
+                eof.fulfill()
+            }
+        }
+        await fulfillment(of: closed, timeout: 3)
+    }
+
+    @MainActor
+    func testUnsentEndDoesNotDelayDescriptorClose() {
+        var sockets: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0 else { return XCTFail("socketpair") }
+        defer { close(sockets[1]) }
+        DirectSocketClose().readerCancelled(sockets[0])
+        var byte: UInt8 = 0
+        XCTAssertEqual(Darwin.recv(sockets[1], &byte, 1, MSG_DONTWAIT), 0)
+    }
+
     func testUnknownEndReasonTerminatesWithoutLosingPrecedingPacket() throws {
         let envelope = Data(#"{"version":1,"message":{"end":{"_0":"futureReason"}}}"#.utf8)
         var wire = Wire()

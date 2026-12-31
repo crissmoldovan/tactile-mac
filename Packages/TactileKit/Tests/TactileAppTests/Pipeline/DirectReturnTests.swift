@@ -9,10 +9,18 @@ import TactileScreens
 /// windows, signed peers, hardware or Keychain entries are involved.
 @MainActor
 final class DirectReturnTests: XCTestCase {
-    func testColdProbeDisconnectLeavesSetupAvailableButLiveReturnKeepsSavedAccess() {
+    func testColdProbeKeepsFirstTouchRefusalDistinctFromConnectionLoss() {
         var state = SliderRecovery()
+        for reason in [DirectEnd.firstTouch, .rejected] {
+            state.ended(reason, silent: true)
+            XCTAssertEqual(state.button, "Set Up Multi-Touch")
+            XCTAssertFalse(state.consumeRetry())
+        }
+        XCTAssertTrue(SliderPanel.resumeHint(.firstTouch).contains("Tap"))
+        XCTAssertTrue(SliderPanel.resumeHint(.rejected).contains("Set Up Multi-Touch"))
         state.ended(.transport, silent: true)
-        XCTAssertEqual(state.button, "Set Up Multi-Touch")
+        XCTAssertEqual(state.button, "Reconnect")
+        XCTAssertFalse(SliderPanel.resumeHint(.transport).contains("Tap"))
         XCTAssertFalse(state.consumeRetry())
         state.connected()
         state.ended(.focus, silent: false)

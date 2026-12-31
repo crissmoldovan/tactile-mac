@@ -256,6 +256,25 @@ struct DirectHeartbeat {
     mutating func registering() { setup = false }
 }
 
+/// The receiver checks the kernel peer token after recv. Closing immediately
+/// after sending .end can make that check fail even with a complete packet.
+/// The reader's cancellation handler owns the descriptor. Keep only the
+/// descriptor alive for one heartbeat deadline, never the channel or callbacks.
+@MainActor
+final class DirectSocketClose {
+    var sentEnd = false
+
+    func readerCancelled(_ fd: Int32) {
+        guard sentEnd else {
+            close(fd)
+            return
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(300)) {
+            close(fd)
+        }
+    }
+}
+
 /// All socket calls on the contact path are non-blocking. A short write
 /// terminates this connection instead of queuing stale movement or losing an edge.
 @MainActor
@@ -267,6 +286,7 @@ package final class DirectChannel {
     private let fd: Int32
     private let reader: DispatchSourceRead
     private let timer: DispatchSourceTimer
+    private let socketClose = DirectSocketClose()
     private var wire = Wire()
     private var stopped = false
     private var heartbeat: DirectHeartbeat
@@ -296,7 +316,9 @@ package final class DirectChannel {
         self.fd = fd
         reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         timer = DispatchSource.makeTimerSource(queue: .main)
-        reader.setCancelHandler { close(fd) }
+        reader.setCancelHandler { [socketClose] in
+            MainActor.assumeIsolated { socketClose.readerCancelled(fd) }
+        }
         reader.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.readAvailable() } }
         timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
         timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.tick() } }
@@ -373,7 +395,7 @@ package final class DirectChannel {
     package func finish(_ reason: DirectEnd, notify: Bool = true) {
         guard !stopped else { return }
         directLog.notice("Channel closing: \(reason.rawValue, privacy: .public)")
-        if notify { _ = send(.end(reason)) }
+        socketClose.sentEnd = notify && send(.end(reason))
         stopped = true
         reader.cancel()
         timer.cancel()
