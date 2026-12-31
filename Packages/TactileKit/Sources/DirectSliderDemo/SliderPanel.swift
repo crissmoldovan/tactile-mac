@@ -31,6 +31,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
             self.toggle.title = "Stop"
             self.toggle.toolTip = nil
             self.setupButton.isEnabled = false
+            if self.silent { return }
             self.label.stringValue = self.requestingApproval
                 ? "Look for Tactile’s approval on this screen. Stay in these two apps."
                 : "Connecting… Lift your fingers."
@@ -44,7 +45,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
             self.toggle.title = Self.manualTitle
             self.toggle.toolTip = Self.manualHint
             self.setupButton.isEnabled = true
-            self.label.stringValue = self.silent ? "Choose Set Up Multi-Touch to ask Tactile for access."
+            self.label.stringValue = self.silent ? Self.resumeHint(reason)
                 : self.requestingApproval ? Self.setupHint(reason) : Self.endHint(reason)
             self.requestingApproval = false
             self.silent = false
@@ -101,6 +102,16 @@ public final class SliderPanel: NSObject, NSApplicationDelegate {
         case .timeout, .focus: "Setup closed. Wait one minute, then try again without switching apps."
         case .transport: "Check that Tactile is running, then choose Set Up Multi-Touch."
         case .busy: "Finish the current request, then choose Set Up Multi-Touch."
+        default: connectionHint(reason)
+        }
+    }
+
+    static func resumeHint(_ reason: DirectEnd) -> String {
+        switch reason {
+        case .rejected: "Choose Set Up Multi-Touch to ask Tactile for access."
+        case .transport: setupHint(reason)
+        case .geometry: connectionHint(reason)
+        case .covered, .device, .focus, .busy: endHint(reason)
         default: connectionHint(reason)
         }
     }
