@@ -9,6 +9,220 @@ import TactileScreens
 /// windows, signed peers, hardware or Keychain entries are involved.
 @MainActor
 final class DirectReturnTests: XCTestCase {
+    func testVisibleInactiveApprovalGetsOneForegroundHandoffBeforeArming() throws {
+        var wire = Wire()
+        let packets = try wire.append(Wire.encode(.presentingApproval))
+        guard packets.count == 1, case .presentingApproval = packets.first else {
+            return XCTFail("Missing presentation message")
+        }
+        var gate = ApprovalPromptGate()
+        gate.shown(at: 2)
+        var request = ApprovalActivation(interactive: true)
+        XCTAssertTrue(try request.shouldActivate(callerInFront: true, serviceInFront: false))
+        XCTAssertFalse(gate.canApprove(at: 2.69))
+        XCTAssertTrue(gate.canApprove(at: 3))
+        XCTAssertThrowsError(try request.shouldActivate(callerInFront: true, serviceInFront: false))
+        var active = ApprovalActivation(interactive: true)
+        XCTAssertFalse(try active.shouldActivate(callerInFront: false, serviceInFront: true))
+        var silent = ApprovalActivation(interactive: false)
+        XCTAssertThrowsError(try silent.shouldActivate(callerInFront: true, serviceInFront: false))
+        var switched = ApprovalActivation(interactive: true)
+        XCTAssertThrowsError(try switched.shouldActivate(callerInFront: false, serviceInFront: false)) {
+            XCTAssertEqual($0 as? DirectEnd, .focus)
+        }
+    }
+
+    func testTimeoutBackoffStopsOnSwitchAndResetsOnlyAfterStableInput() {
+        var state = SliderRecovery()
+        state.ended(.timeout, silent: false)
+        XCTAssertFalse(state.consumeRetry(), "Never retry a prompt")
+        for (index, delay) in [0.25, 0.5, 1.0].enumerated() {
+            let start = Double(index) * 10
+            state.connected(at: start)
+            state.ended(.timeout, silent: false, at: start + 3)
+            XCTAssertEqual(state.retryDelay, delay)
+            XCTAssertTrue(state.consumeRetry())
+        }
+        state.connected(at: 30)
+        state.ended(.timeout, silent: false, at: 60)
+        XCTAssertTrue(state.consumeRetry())
+        XCTAssertEqual(state.retryDelay, 0.25)
+        state.ended(.focus, silent: true)
+        XCTAssertFalse(state.consumeRetry())
+        state.ended(.timeout, silent: true)
+        XCTAssertFalse(state.consumeRetry())
+        state.ended(.stopped, silent: false)
+        state.ended(.timeout, silent: true)
+        XCTAssertFalse(state.canReturn)
+        XCTAssertFalse(state.consumeRetry())
+    }
+
+    /// Exercise the model, filter, window list, wire, router and slider captures
+    /// together. Use fake hardware, in-memory approvals and a synthetic clock.
+    func testTenInterruptedFourTrackSessions() throws {
+        for cycle in 0..<10 {
+            try exerciseTrial(cycle)
+        }
+    }
+
+    private func exerciseTrial(_ cycle: Int) throws {
+        let h = try ModelHarness(settings: DeskFixture.settings)
+        defer { h.cleanUp() }
+        let device = DeskFixture.ilitekHandle
+        h.source.plugIn(DeskFixture.ilitek())
+        h.model.start()
+        let pipeline = try XCTUnwrap(h.model.directPipeline(for: DeskFixture.ilitekID))
+        let route = h.model.direct
+        let scope = DirectApproval(identifier: "org.example.Sliders", team: "ABCDE12345",
+                                   signature: Data([1]), panel: pipeline.id, display: "paired")
+        let frame = pipeline.driving.displayFrame
+        let surface = DirectSurface(window: 7, display: pipeline.driving.displayID, screen: frame,
+                                    bounds: frame, region: frame, scale: 1)
+        let windows: [[String: Any]] = [[kCGWindowNumber as String: 7, kCGWindowOwnerPID as String: 42,
+                                        kCGWindowLayer as String: 0, kCGWindowBounds as String: frame.dictionaryRepresentation]]
+        var approvals = DirectApprovals()
+        var recovery = SliderRecovery()
+        var bank = SliderBank(count: 4)
+        var wire = Wire()
+        let panelID = UUID()
+        var sessions = Set<UUID>()
+        var ended: [DirectEnd] = []
+        let start = h.clock
+        h.send([glassFrame(start, (1,0.2,0.2)), glassFrame(start + 0.06)], from: device)
+        h.tick(after: 0.65)
+        let taps = h.outputs.events.count
+        let warps = h.outputs.record.warps.count
+        for reason in [DirectEnd.timeout, .focus, .stopped] {
+            let first = sessions.isEmpty
+            let hello = try wire.append(Wire.encode(.setup(surface, interactive: first)))
+            guard case .setup(let target, let interactive) = hello.first else { return XCTFail("Setup") }
+            if first {
+                XCTAssertEqual(approvals.decision(for: scope, interactive: interactive), .ask)
+                var gate = ApprovalPromptGate()
+                gate.shown(at: h.clock)
+                h.tick(after: 1.1)
+                XCTAssertTrue(gate.canApprove(at: h.clock))
+                approvals.apply(.remember, to: scope)
+            } else {
+                XCTAssertFalse(interactive)
+                XCTAssertNotNil(readyTime(cycle))
+            }
+            XCTAssertEqual(approvals.decision(for: scope, interactive: false), .allow)
+            let check: ([CGPoint]) -> DirectEnd? = { points in
+                WindowEligibility.evaluate(target, pid: 42, points: points, windows: windows)
+            }
+            XCTAssertEqual(DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: 0.65,
+                                                   automatic: true) { check([]) }, .ready)
+            let source = DirectSource(touchscreen: panelID, display: target.display)
+            XCTAssertTrue(sessions.insert(source.session).inserted)
+            var receiver = DirectReceiver(source: source)
+            route.register(pipeline.id, source: source, check: check, send: { frame in
+                do {
+                    let messages = try wire.append(Wire.encode(.frame(frame)))
+                    guard case .frame(let decoded) = messages.first else { return false }
+                    let batch = try receiver.receive(decoded, now: decoded.time + 0.005)
+                    bank.apply(batch) { target.relative($0.position) }
+                    return true
+                } catch {
+                    XCTFail("Frame rejected: \(error)")
+                    return false
+                }
+            }, end: { cause in
+                ended.append(cause)
+                bank.apply(receiver.cancel(cause, now: h.clock)) { _ in nil }
+                XCTAssertTrue(bank.owners.isEmpty)
+                bank.reset()
+                recovery.ended(cause, silent: false, at: h.clock)
+            })
+            recovery.connected(at: h.clock)
+            let t = h.clock + 0.01
+            h.send([glassFrame(t, (1,0.125,0.5), (2,0.375,0.5), (3,0.625,0.5), (4,0.875,0.5))], from: device)
+            let owners = bank.owners
+            XCTAssertEqual(owners.count, 4)
+            h.send([glassFrame(t + 0.01, (1,0.875,0.25), (2,0.625,0.75), (3,0.375,0.5), (4,0.125,0.25))], from: device)
+            XCTAssertEqual(bank.owners, owners)
+            XCTAssertEqual(bank.levels, [0.75, 0.25, 0.5, 0.75])
+            h.send([glassFrame(t + 0.02, (2,0.625,0.6))], from: device)
+            XCTAssertEqual(bank.owners.count, 1)
+            route.revoke(reason)
+            XCTAssertEqual(ended.last, reason)
+            XCTAssertEqual(recovery.consumeRetry(), reason == .timeout)
+            XCTAssertFalse(pipeline.canStartDirect)
+            h.send([glassFrame(t + 0.1, (2,0.625,0.4)), glassFrame(t + 0.2)], from: device)
+            XCTAssertTrue(pipeline.canStartDirect)
+            XCTAssertEqual(h.outputs.events.count, taps)
+            XCTAssertEqual(h.outputs.record.warps.count, warps)
+        }
+        XCTAssertFalse(recovery.canReturn)
+        XCTAssertEqual(ended, [.timeout, .focus, .stopped])
+        approvals.forget(scope)
+        XCTAssertEqual(approvals.decision(for: scope, interactive: false), .refuse)
+        let before = h.outputs.count(.down)
+        h.send([glassFrame(h.clock + 1, (6,0.5,0.5)), glassFrame(h.clock + 1.05)], from: device)
+        XCTAssertEqual(h.outputs.count(.down), before + 1)
+        XCTAssertEqual(h.outputs.count(.up), before + 1)
+    }
+
+    func testInterruptedReadySessionRecoversAfterOneTwoOrThreeTimeouts() {
+        for count in 1...3 {
+            var recovery = SliderRecovery()
+            recovery.connected()
+            for attempt in 1...count {
+                recovery.ended(.timeout, silent: attempt > 1)
+                XCTAssertTrue(recovery.consumeRetry(), "Missed recovery after timeout \(attempt)")
+                XCTAssertFalse(recovery.consumeRetry(), "No duplicate attempts")
+            }
+            recovery.connected()
+            XCTAssertTrue(recovery.wasConnected)
+        }
+    }
+
+    func testSlowMacCancelsOldCapturesBeforeSilentRecovery() throws {
+        let source = DirectSource(touchscreen: UUID(), display: 1)
+        let points = [DirectPoint(id: 1, position: CGPoint(x: 0.125, y: 0.4)),
+                      DirectPoint(id: 2, position: CGPoint(x: 0.875, y: 0.8))]
+        for delay in [0.105, 0.35, 0.8] {
+            var receiver = DirectReceiver(source: source)
+            var recovery = SliderRecovery()
+            var bank = SliderBank(count: 4)
+            recovery.connected()
+            let first = DirectFrame(source: source, number: 1, time: 1, points: points)
+            bank.apply(try receiver.receive(first, now: 1)) { $0.position }
+            XCTAssertEqual(bank.owners.count, 2)
+            var beat = DirectHeartbeat(setup: false, now: 1)
+            let next = DirectFrame(source: source, number: 2, time: 1.01, points: points)
+            do {
+                guard beat.receive(1.01, at: 1.01 + delay) else { throw DirectEnd.timeout }
+                _ = try receiver.receive(next, now: 1.01 + delay)
+                XCTFail("Stale movement reached the sliders")
+            } catch let reason as DirectEnd {
+                XCTAssertEqual(reason, .timeout)
+                bank.apply(receiver.cancel(reason, now: 1.01 + delay)) { _ in nil }
+                XCTAssertTrue(bank.owners.isEmpty)
+                recovery.ended(reason, silent: false)
+                XCTAssertTrue(recovery.consumeRetry())
+            }
+        }
+    }
+
+    func testRepeatedShortSessionsHaveABoundedTimeoutBudget() {
+        var recovery = SliderRecovery()
+        for index in 1...4 {
+            recovery.connected()
+            recovery.ended(.timeout, silent: false)
+            XCTAssertEqual(recovery.consumeRetry(), index <= 3)
+        }
+        recovery.userStarted()
+        recovery.connected()
+        recovery.ended(.timeout, silent: false)
+        XCTAssertTrue(recovery.consumeRetry())
+        recovery.ended(.focus, silent: true)
+        XCTAssertFalse(recovery.consumeRetry())
+        recovery.ended(.stopped, silent: true)
+        XCTAssertFalse(recovery.canReturn)
+        XCTAssertFalse(recovery.consumeRetry())
+    }
+
     func testRealPendingClientCancelsOnceAcrossFiftyWindowReturns() async throws {
         _ = NSApplication.shared
         let panel = SliderPanel()

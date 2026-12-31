@@ -74,6 +74,23 @@ public enum DirectStatus: Equatable, Sendable {
     case ended(DirectEnd)
 }
 
+/// Only an explicit setup can hand focus to its authenticated peer. A saved
+/// approval skips the panel entirely. Never steal focus from a third app.
+struct ApprovalActivation {
+    let interactive: Bool
+    private var presented = false
+
+    init(interactive: Bool) { self.interactive = interactive }
+
+    mutating func shouldActivate(callerInFront: Bool, serviceInFront: Bool) throws -> Bool {
+        guard interactive, !presented else { throw DirectEnd.invalid }
+        presented = true
+        if serviceInFront { return false }
+        guard callerInFront else { throw DirectEnd.focus }
+        return true
+    }
+}
+
 /// AppKit can announce activation before occlusion and the workspace's
 /// frontmost PID agree. Wait locally, without sending speculative requests.
 struct DirectActivation {
@@ -201,7 +218,11 @@ public final class DirectClient {
                 case .wait:
                     do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
                 case .cancel:
-                    directLog.notice("Setup cancelled before window readiness")
+                    let active = NSApp.isActive
+                    let key = window.isKeyWindow
+                    let visible = window.isVisible && window.occlusionState.contains(.visible)
+                    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+                    directLog.notice("Setup cancelled before window readiness: active \(active, privacy: .public), key \(key, privacy: .public), visible \(visible, privacy: .public), frontmost \(front, privacy: .public)")
                     self?.endSession(.focus)
                     return
                 case .connect:
@@ -232,11 +253,27 @@ public final class DirectClient {
                 link?.finish(.timeout)
             }
         }
+        var activation = ApprovalActivation(interactive: interactive)
         link.onMessage = { [weak self, weak link, weak view] packet in
-            guard let self, let link, let view, case .approved = packet else {
+            guard let self, let link, let view else {
                 link?.finish(.invalid)
                 return
             }
+            if case .presentingApproval = packet {
+                let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                do {
+                    guard try activation.shouldActivate(callerInFront: front == getpid(),
+                                                        serviceInFront: front == link.pid) else { return }
+                    guard try DirectSurface.read(view) == original,
+                          let service = NSRunningApplication(processIdentifier: link.pid) else {
+                        throw DirectEnd.focus
+                    }
+                    NSApp.yieldActivation(to: service)
+                    service.activate(options: [])
+                } catch { link.finish(error as? DirectEnd ?? .invalid) }
+                return
+            }
+            guard case .approved = packet else { link.finish(.invalid); return }
             // Tactile can briefly take focus for its own approval panel. No
             // frames are accepted until the exact original view is key again.
             link.onMessage = { [weak link] _ in link?.finish(.invalid) }
@@ -254,11 +291,6 @@ public final class DirectClient {
                 } catch { link.finish(error as? DirectEnd ?? .invalid) }
             }
             link.onTick?()
-        }
-        // Yield only to the authenticated service and only after an explicit
-        // request. This lets its approval panel take focus on macOS 14+.
-        if interactive, let service = NSRunningApplication(processIdentifier: link.pid) {
-            NSApp.yieldActivation(to: service)
         }
         guard link.send(.setup(original, interactive: interactive)) else {
             link.finish(.transport, notify: false)
@@ -339,11 +371,18 @@ public final class DirectClient {
             directLog.notice("Client session open")
             status(.ready(source))
         case .frame(let frame):
+            let now = ProcessInfo.processInfo.systemUptime
             do {
-                guard let changes = try receiver?.receive(frame, now: ProcessInfo.processInfo.systemUptime)
+                guard let changes = try receiver?.receive(frame, now: now)
                 else { throw DirectEnd.invalid }
                 batch(changes)
-            } catch { channel.finish(error as? DirectEnd ?? .invalid) }
+            } catch {
+                let reason = error as? DirectEnd ?? .invalid
+                if reason == .timeout {
+                    directLog.notice("Timeout on receipt: frame age ms \((now - frame.time) * 1000, privacy: .public)")
+                }
+                channel.finish(reason)
+            }
         default: channel.finish(.invalid)
         }
     }

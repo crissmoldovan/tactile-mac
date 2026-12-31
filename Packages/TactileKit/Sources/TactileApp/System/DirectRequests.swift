@@ -289,10 +289,12 @@ final class DirectRequests {
             alert.level = .floating
             alert.setFrameOrigin(origin)
             panel = alert
-            NSApp.activate()
             alert.makeKeyAndOrderFront(nil)
-            directLog.notice("Approval requested on paired display")
             gate.shown(at: ProcessInfo.processInfo.systemUptime)
+            // Ask the foreground caller to yield only now, after window checks,
+            // gesture settling and construction of the actual approval panel.
+            guard channel.send(.presentingApproval) else { channel.finish(.transport); return }
+            directLog.notice("Approval requested on paired display")
         }
     }
 
@@ -321,6 +323,21 @@ final class DirectRequests {
 
 private final class ApprovalPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    private var sawPress = false
+
+    override func becomeKey() {
+        super.becomeKey()
+        directLog.notice("Approval panel became key")
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !sawPress, event.type == .leftMouseDown {
+            sawPress = true
+            let active = isKeyWindow && NSApp.isActive
+            directLog.notice("First approval press, active: \(active, privacy: .public)")
+        }
+        super.sendEvent(event)
+    }
 }
 
 private struct ApprovalView: View {

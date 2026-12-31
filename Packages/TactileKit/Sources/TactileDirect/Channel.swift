@@ -93,6 +93,7 @@ package struct AppIdentity {
 
 package enum DirectMessage: Codable {
     case setup(DirectSurface, interactive: Bool)
+    case presentingApproval
     case approved
     case request(DirectSurface)
     case ready(DirectSource)
@@ -244,6 +245,8 @@ struct DirectHeartbeat {
         now >= last && now - last <= (setup ? 2 : 0.3)
     }
 
+    func gap(at now: TimeInterval) -> TimeInterval { now - last }
+
     mutating func receive(_ sent: TimeInterval, at now: TimeInterval) -> Bool {
         guard current(at: now), sent <= now, now - sent <= (setup ? 2 : 0.3) else { return false }
         last = now
@@ -267,6 +270,7 @@ package final class DirectChannel {
     private var wire = Wire()
     private var stopped = false
     private var heartbeat: DirectHeartbeat
+    private var lastTick = ProcessInfo.processInfo.systemUptime
     package var onMessage: ((DirectMessage) -> Void)?
     package var onEnd: ((DirectEnd) -> Void)?
     package var onTick: (() -> Void)?
@@ -316,7 +320,8 @@ package final class DirectChannel {
     private func tick() {
         guard !stopped else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard heartbeat.current(at: now) else { finish(.timeout); return }
+        guard heartbeat.current(at: now) else { timedOut("timer", at: now); return }
+        lastTick = now
         onTick?()
         if !stopped && !send(.heartbeat(ProcessInfo.processInfo.systemUptime)) { finish(.transport, notify: false) }
     }
@@ -326,21 +331,43 @@ package final class DirectChannel {
         var bytes = [UInt8](repeating: 0, count: 8192)
         let count = Darwin.recv(fd, &bytes, bytes.count, 0)
         if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
-        guard count > 0, samePeer() else { finish(.transport, notify: false); return }
+        guard count > 0 else {
+            directLog.notice("Channel read ended: \(count == 0 ? "EOF" : "read failure", privacy: .public)")
+            finish(.transport, notify: false)
+            return
+        }
+        guard samePeer() else {
+            directLog.notice("Peer no longer verifiable at read")
+            finish(.transport, notify: false)
+            return
+        }
         do {
             for message in try wire.append(Data(bytes.prefix(count))) {
                 if stopped { break }
                 let now = ProcessInfo.processInfo.systemUptime
                 if case .request = message { heartbeat.registering() }
-                guard heartbeat.current(at: now) else { finish(.timeout); break }
+                guard heartbeat.current(at: now) else { timedOut("read", at: now); break }
                 switch message {
                 case let .heartbeat(time):
-                    guard heartbeat.receive(time, at: now) else { finish(.timeout); return }
-                case let .end(reason): finish(reason, notify: false)
+                    guard heartbeat.receive(time, at: now) else {
+                        timedOut("heartbeat timestamp", at: now, age: now - time)
+                        return
+                    }
+                case let .end(reason):
+                    if reason == .timeout { directLog.notice("Timeout reported by peer") }
+                    finish(reason, notify: false)
                 default: onMessage?(message)
                 }
             }
         } catch { finish(.invalid) }
+    }
+
+    private func timedOut(_ cause: String, at now: TimeInterval, age: TimeInterval? = nil) {
+        let tickMS = (now - lastTick) * 1000
+        let gapMS = heartbeat.gap(at: now) * 1000
+        let ageMS = age.map { $0 * 1000 } ?? -1
+        directLog.notice("Timeout: \(cause, privacy: .public), local tick ms \(tickMS, privacy: .public), peer gap ms \(gapMS, privacy: .public), heartbeat age ms \(ageMS, privacy: .public)")
+        finish(.timeout)
     }
 
     package func finish(_ reason: DirectEnd, notify: Bool = true) {

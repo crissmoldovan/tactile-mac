@@ -217,7 +217,11 @@ final class DirectAccess {
         model.direct.register(id, source: source, check: check, send: { [weak channel] frame in
             guard let channel else { return false }
             let age = ProcessInfo.processInfo.systemUptime - frame.time
-            guard (0...0.1).contains(age) else { channel.finish(.timeout); return false }
+            guard (0...0.1).contains(age) else {
+                directLog.notice("Timeout before sending: frame age ms \(age * 1000, privacy: .public)")
+                channel.finish(.timeout)
+                return false
+            }
             return channel.send(.frame(frame))
         }, end: { [weak channel] reason in channel?.finish(reason) })
         guard self.link === channel else { return }

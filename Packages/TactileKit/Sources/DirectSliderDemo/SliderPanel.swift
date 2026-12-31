@@ -57,7 +57,12 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
                 : self.requestingApproval ? Self.setupHint(reason) : Self.endHint(reason, wasConnected: wasConnected)
             self.requestingApproval = false
             self.silent = false
-            if self.recovery.consumeRetry() { self.scheduleReturn() }
+            if self.recovery.consumeRetry() {
+                if reason == .timeout {
+                    self.label.stringValue = "Reconnecting… Lift your fingers before the next drag."
+                }
+                self.scheduleReturn(after: self.recovery.retryDelay)
+            }
         }
     })
 
@@ -123,7 +128,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .rejected: "Choose Set Up Multi-Touch to ask Tactile for access."
         case .transport: "Keep Tactile open, bring the sliders to the front and choose Reconnect."
         case .geometry: connectionHint(reason)
-        case .covered, .device, .focus, .busy: endHint(reason)
+        case .covered, .device, .focus, .busy, .timeout: endHint(reason)
         default: connectionHint(reason)
         }
     }
@@ -266,7 +271,15 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func windowDidMove(_ notification: Notification) { scheduleReturn() }
     public func windowDidDeminiaturize(_ notification: Notification) { scheduleReturn() }
 
-    private func scheduleReturn() {
+    public func windowDidResignKey(_ notification: Notification) {
+        scheduledReturn?.cancel()
+    }
+
+    public func applicationDidResignActive(_ notification: Notification) {
+        scheduledReturn?.cancel()
+    }
+
+    private func scheduleReturn(after delay: TimeInterval = 0.1) {
         scheduledReturn?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.setupTask == nil, self.window.isKeyWindow,
@@ -281,7 +294,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
             self.resume()
         }
         scheduledReturn = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func resume() {
@@ -322,19 +335,45 @@ struct SliderRecovery {
     private(set) var canReturn = true
     private var retry = false
     private var retried = false
+    private var readyAt: TimeInterval?
+    private var timeoutAttempts = 0
+    private var recoveringTimeout = false
+    private(set) var retryDelay: TimeInterval = 0.1
     var button: String { offersReconnect ? "Reconnect" : "Set Up Multi-Touch" }
 
     mutating func userStarted() { self = Self() }
-    mutating func connected() {
-        self = Self()
+    mutating func connected(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        // A brief ready/timeout cycle must not replenish the retry budget.
+        readyAt = now
+        recoveringTimeout = false
+        retry = false
+        retried = false
+        canReturn = true
+        offersReconnect = false
         wasConnected = true
     }
 
-    mutating func ended(_ reason: DirectEnd, silent: Bool) {
+    mutating func ended(_ reason: DirectEnd, silent: Bool,
+                        at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard canReturn else { return }
+        if let readyAt, now - readyAt >= 30 { timeoutAttempts = 0 }
+        readyAt = nil
+        retryDelay = 0.1
+        retry = !retried && (reason == .leftControls || (silent && reason == .busy))
+        // Only a previously open session or its own silent retry can recover.
+        // Never repeat an approval prompt, a refusal, or an explicit Stop.
+        let continuing = recoveringTimeout && silent
+        recoveringTimeout = false
+        if reason == .timeout, wasConnected || continuing,
+           timeoutAttempts < 3 {
+            retryDelay = [0.25, 0.5, 1.0][timeoutAttempts]
+            timeoutAttempts += 1
+            recoveringTimeout = true
+            retry = true
+        }
         canReturn = reason != .stopped
         offersReconnect = reason != .rejected && (reason != .invalid || wasConnected) && reason != .firstTouch
         wasConnected = false
-        retry = !retried && (reason == .leftControls || (silent && reason == .busy))
     }
 
     mutating func consumeRetry() -> Bool {
