@@ -43,6 +43,13 @@ check "approval storage uses the app's own group" in_release approval_identity "
 check "missing keychain access refused" not in_release approval_identity "TEAM.example.app" "TEAM.example.app" ""
 check "unrelated group refused" not in_release approval_identity "TEAM.example.app" "TEAM.example.app" "TEAM.other"
 check "another app ID refused" not in_release approval_identity "TEAM.example.app" "TEAM.other" "TEAM.example.app"
+check "signed group must be exact" not in_release approval_identity TEAM.example.app TEAM.example.app 'TEAM.*'
+check "profile permits the app group" in_release approval_scope TEAM.example.app TEAM.example.app TEAM.example.app
+check "profile permits a team wildcard" in_release approval_scope TEAM.example.app TEAM.example.app TEAM.other 'TEAM.*'
+check "profile for a different app refused" not in_release approval_scope TEAM.example.app TEAM.other 'TEAM.*'
+check "profile missing groups refused" not in_release approval_scope TEAM.example.app TEAM.example.app
+check "another team's wildcard refused" not in_release approval_scope TEAM.example.app TEAM.example.app 'OTHER.*'
+check "unrestricted wildcard refused" not in_release approval_scope TEAM.example.app TEAM.example.app '*'
 
 # Only fixture bytes. The release script is sourced, with no identity lookup or signing.
 profile='<plist version="1.0"><dict><key>ExpirationDate</key><date>2041-01-01T00:00:00Z</date>

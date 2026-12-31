@@ -284,6 +284,18 @@ approval_identity() {  # expected app ID, signed app ID, first keychain access g
     [[ -n "$1" && "$1" == "$2" && "$1" == "$3" ]]
 }
 
+# A profile may authorize a team wildcard. The signed app must still use
+# exactly its own private group, checked separately by approval_identity.
+approval_scope() {  # expected app ID, profile app ID, profile groups...
+    local expected="$1" group
+    [[ -n "$expected" && "$2" == "$expected" ]] || return 1
+    shift 2
+    for group in "$@"; do
+        if [[ "$group" == "$expected" || "$group" == "${expected%%.*}.*" ]]; then return 0; fi
+    done
+    return 1
+}
+
 # Input is the decoded profile, the actual archive's leaf certificate in
 # standard base64 and the minimum acceptable expiry date (UTC, exclusive).
 approval_profile() {
@@ -873,6 +885,12 @@ cutoff="$(date -u -v+2y +%F)"
 profile_expiry="$(approval_profile "$(cat "$work/tmp/profile.plist")" "$leaf" "$cutoff")" || \
     fail "The profile must include this signing certificate and remain valid beyond $cutoff."
 info "Developer ID profile matches the app certificate and expires on $profile_expiry UTC."
+profile_groups=()
+while group="$(plist_value "$work/tmp/profile.plist" "Entitlements:keychain-access-groups:${#profile_groups[@]}")" && [[ -n "$group" ]]; do
+    profile_groups+=("$group")
+done
+approval_scope "$TEAM_ID.$BUNDLE_ID" "$(plist_value "$work/tmp/profile.plist" Entitlements:com.apple.application-identifier)" \
+    "${profile_groups[@]:-}" || fail "The embedded profile must authorize this exact app ID and its private approval group."
 approval_identity "$TEAM_ID.$BUNDLE_ID" "$(plist_value "$entitlements" com.apple.application-identifier)" \
     "$(plist_value "$entitlements" keychain-access-groups:0)" || fail "The signed app lacks its private approval group."
 [[ -z "$(plist_value "$entitlements" keychain-access-groups:1)" ]] || fail "Unexpected shared keychain group."

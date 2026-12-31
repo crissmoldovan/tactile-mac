@@ -2,20 +2,38 @@ import Foundation
 import LocalAuthentication
 import Security
 
+protocol ApprovalStorage {
+    func read() throws -> DirectApprovals
+    func write(_ value: DirectApprovals) throws
+}
+
 /// The app's data protection keychain group is enforced by macOS. Never
 /// authorize from editable preferences or portable touchscreen settings.
-struct ApprovalStore {
+struct ApprovalStore: ApprovalStorage {
+    struct Namespace: Equatable {
+        let group: String
+        let service: String
+    }
+
+    // The signing leaf can change on renewal. Keep the service and entitled
+    // group stable while the receiver's exact code hash is checked separately.
+    static func namespace(identifier: String, bundle: String) -> Namespace? {
+        guard !bundle.isEmpty, identifier.hasSuffix("." + bundle),
+              identifier.dropLast(bundle.count + 1).count == 10 else { return nil }
+        return Namespace(group: identifier, service: bundle + ".direct-approvals")
+    }
+
     private func query() throws -> [String: Any] {
         guard let task = SecTaskCreateFromSelf(nil),
               let identifier = SecTaskCopyValueForEntitlement(
                 task, "com.apple.application-identifier" as CFString, nil) as? String,
               let bundle = Bundle.main.bundleIdentifier,
-              identifier.hasSuffix("." + bundle) else { throw Failure.unavailable }
+              let name = Self.namespace(identifier: identifier, bundle: bundle) else { throw Failure.unprovisioned }
         let context = LAContext()
         context.interactionNotAllowed = true
         return [kSecClass as String: kSecClassGenericPassword,
-                kSecAttrAccessGroup as String: identifier,
-                kSecAttrService as String: bundle + ".direct-approvals",
+                kSecAttrAccessGroup as String: name.group,
+                kSecAttrService as String: name.service,
                 kSecAttrAccount as String: "v1",
                 kSecUseDataProtectionKeychain as String: true,
                 kSecUseAuthenticationContext as String: context]
@@ -49,5 +67,5 @@ struct ApprovalStore {
         guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else { throw Failure.unavailable }
     }
 
-    enum Failure: Error { case unavailable }
+    enum Failure: Error { case unavailable, unprovisioned }
 }

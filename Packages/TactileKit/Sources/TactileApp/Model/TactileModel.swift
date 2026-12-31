@@ -74,6 +74,7 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
     public private(set) var steadySnapshot: AppSnapshot
 
     @ObservationIgnored let direct = DirectRouter()
+    @ObservationIgnored var forgetDirectApprovals: ((TouchscreenID) -> Bool)?
     private let source: TouchscreenSource
     private let displays: DisplaySource
     private let conditions: SystemConditions
@@ -300,6 +301,8 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
         noteSetUpInInputs()
         let settings = Resolver.apply(command, to: inputs)
         if settings != inputs.settings {
+            if case .forget(let id) = command, settings.touchscreens[id] == nil,
+               forgetDirectApprovals?(id) == false { return }
             ModelLog.model.info("Command \(String(describing: command), privacy: .public)")
             if settings.isOn, !inputs.settings.isOn { clearStoppedAnswering(because: "Tactile was turned off and on") }
             inputs.settings = settings

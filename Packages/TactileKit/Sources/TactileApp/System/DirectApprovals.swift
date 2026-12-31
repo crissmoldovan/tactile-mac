@@ -1,4 +1,5 @@
 import Foundation
+import TactileDirect
 import TactileScreens
 
 /// A denial follows the asking app across builds and displays. This is
@@ -14,6 +15,10 @@ struct ApprovalPromptGate {
     mutating func denied(_ scope: DirectApproval, at time: TimeInterval) {
         declinedUntil = declinedUntil.filter { $0.value > time }
         declinedUntil[scope.description] = time + 60
+    }
+
+    mutating func ended(_ scope: DirectApproval, reason: DirectEnd, presented: Bool, at time: TimeInterval) {
+        if presented && (reason == .focus || reason == .timeout) { denied(scope, at: time) }
     }
 
     func mayAsk(_ scope: DirectApproval, at time: TimeInterval) -> Bool {

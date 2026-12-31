@@ -10,7 +10,7 @@ import TactileScreens
 @MainActor @Observable
 final class DirectRequests {
     static let shared = DirectRequests()
-    private let store = ApprovalStore()
+    private let store: ApprovalStorage
     private(set) var approvals = DirectApprovals()
     private(set) var problem = ""
     @ObservationIgnored private var listener: DirectListener?
@@ -20,6 +20,8 @@ final class DirectRequests {
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private weak var access: DirectAccess?
+
+    init(store: ApprovalStorage = ApprovalStore()) { self.store = store }
 
     func start(_ service: DirectAccess) {
         access = service
@@ -49,6 +51,28 @@ final class DirectRequests {
         }
     }
 
+    /// Delete approvals before removing the settings entry that lets someone
+    /// revoke them. A failed write must leave that entry reachable for retry.
+    func forgetPanel(_ id: TouchscreenID) -> Bool {
+        if access?.selected == id { access?.stop() }
+        if pendingScope?.panel == id { pending?.finish(.stopped) }
+        do {
+            var current = try store.read()
+            let matches = current.items.filter { $0.panel == id }
+            for entry in matches { current.forget(entry) }
+            if !matches.isEmpty { try store.write(current) }
+            approvals = current
+            problem = ""
+            return true
+        } catch ApprovalStore.Failure.unprovisioned {
+            // This build cannot create or use remembered approvals.
+            return true
+        } catch {
+            problem = "Couldn't remove saved approvals. Unlock the Mac and try forgetting the touchscreen again."
+            return false
+        }
+    }
+
     private func receive(_ channel: DirectChannel) {
         guard pending == nil, access?.selected == nil else { channel.finish(.busy); return }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == channel.pid else {
@@ -56,9 +80,16 @@ final class DirectRequests {
             return
         }
         pending = channel
-        activity = ProcessInfo.processInfo.beginActivity(.userInitiatedAllowingIdleSystemSleep,
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                        reason: "Confirming a direct touch request")
-        channel.onEnd = { [weak self] _ in self?.clear() }
+        channel.onEnd = { [weak self] reason in
+            guard let self else { return }
+            if let scope = self.pendingScope {
+                self.gate.ended(scope, reason: reason, presented: self.panel != nil,
+                                at: ProcessInfo.processInfo.systemUptime)
+            }
+            self.clear()
+        }
         let began = ProcessInfo.processInfo.systemUptime
         channel.onTick = { [weak channel] in
             if ProcessInfo.processInfo.systemUptime - began > 2 { channel?.finish(.timeout) }

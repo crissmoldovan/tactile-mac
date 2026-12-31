@@ -25,7 +25,9 @@ The separate setup listener authenticates the foreground process independently o
 
 Approval authorizes only the requesting channel to register its original surface. The receiver has five seconds to regain focus. The same normal eligibility checks run again before any frame is delivered. For the manual alternative use **Choose an app…** in Tactile’s touchscreen settings and `start(in:)` in the receiver within one minute.
 
-The two Allow buttons become available 0.7 seconds after the panel appears. **Don’t Allow** is available immediately and blocks new prompts from that app and team for one minute. Wait for a fresh operator action before asking again. A disconnected touchscreen’s saved approvals can still be removed from its entry in Settings.
+The two Allow buttons become available 0.7 seconds after the panel appears. **Don’t Allow** is available immediately. Declining, switching away from the prompt or letting it time out blocks new prompts from that app and team for one minute. Wait for a fresh operator action before asking again.
+
+You can remove an app’s approval in Settings even while the touchscreen is disconnected. Forgetting the touchscreen also removes all its saved approvals. If Tactile cannot remove them, it keeps the touchscreen listed so you can retry.
 
 ## If manual Connect does not start a session
 

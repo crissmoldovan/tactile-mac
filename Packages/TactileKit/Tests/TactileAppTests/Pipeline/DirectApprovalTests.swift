@@ -5,6 +5,57 @@ import TactileScreens
 @testable import TactileApp
 
 final class DirectApprovalTests: XCTestCase {
+    func testApprovalNamespaceMatchesStoredGroupAndServiceAcrossUpdates() throws {
+        let bundle = "org.example.Tactile"
+        let appID = "ABCDE12345." + bundle
+        // Freeze the original v1 location independently of the current lookup.
+        let existing = ApprovalStore.Namespace(group: "ABCDE12345.org.example.Tactile",
+                                               service: "org.example.Tactile.direct-approvals")
+        let updated = try XCTUnwrap(ApprovalStore.namespace(identifier: appID, bundle: bundle))
+        XCTAssertEqual(existing, updated)
+        let anotherTeam = try XCTUnwrap(ApprovalStore.namespace(identifier: "ABCDE99999." + bundle, bundle: bundle))
+        XCTAssertNotEqual(existing, anotherTeam)
+        XCTAssertNil(ApprovalStore.namespace(identifier: appID, bundle: "org.example.Other"))
+    }
+
+    @MainActor func testForgetPanelRevokesEveryReceiverOrKeepsThePanelOnWriteFailure() throws {
+        let h = try ModelHarness(settings: DeskFixture.settings)
+        defer { h.cleanUp() }
+        let id = DeskFixture.ilitekID
+        let other = scope(panel: "other")
+        let fixture = MemoryApprovals()
+        fixture.value.apply(.remember, to: scope(panel: id.rawValue))
+        fixture.value.apply(.remember, to: scope("org.example.Other", panel: id.rawValue))
+        fixture.value.apply(.remember, to: other)
+        let service = DirectRequests(store: fixture)
+        h.model.forgetDirectApprovals = { service.forgetPanel($0) }
+        h.source.plugIn(DeskFixture.ilitek())
+        h.model.start()
+        h.model.perform(.forget(id))
+        XCTAssertEqual(fixture.writes, 0)
+        h.source.unplug(DeskFixture.ilitekHandle)
+        fixture.fail = true
+        h.model.perform(.forget(id))
+        XCTAssertTrue(h.model.snapshot.touchscreens.contains { $0.id == id })
+        XCTAssertEqual(fixture.value.items.count, 3)
+        fixture.fail = false
+        h.model.perform(.forget(id))
+        XCTAssertFalse(h.model.snapshot.touchscreens.contains { $0.id == id })
+        XCTAssertEqual(fixture.value.items, [other])
+    }
+
+    func testAbandoningPromptCoolsDownOnlyAfterPresentation() {
+        var gate = ApprovalPromptGate()
+        for reason in [DirectEnd.focus, .timeout] {
+            gate.ended(scope(), reason: reason, presented: false, at: 20)
+            XCTAssertTrue(gate.mayAsk(scope(), at: 21))
+            gate.ended(scope(), reason: reason, presented: true, at: 20)
+            XCTAssertFalse(gate.mayAsk(scope(), at: 21))
+            XCTAssertTrue(gate.mayAsk(scope(), at: 80))
+            gate = ApprovalPromptGate()
+        }
+    }
+
     @MainActor func testSetupUsesTheSameExclusivePipelineAsManualSelection() throws {
         let h = try ModelHarness(settings: DeskFixture.settings)
         defer { h.cleanUp() }
@@ -87,5 +138,17 @@ final class DirectApprovalTests: XCTestCase {
         grants.apply(.remember, to: scope(panel: "b"))
         grants.forget(scope())
         XCTAssertEqual(grants.items, [scope(panel: "b")])
+    }
+}
+
+private final class MemoryApprovals: ApprovalStorage {
+    var value = DirectApprovals()
+    var fail = false
+    var writes = 0
+    func read() throws -> DirectApprovals { value }
+    func write(_ value: DirectApprovals) throws {
+        writes += 1
+        if fail { throw ApprovalStore.Failure.unavailable }
+        self.value = value
     }
 }
