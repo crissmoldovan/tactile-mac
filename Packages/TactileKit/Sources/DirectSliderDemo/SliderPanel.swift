@@ -366,7 +366,11 @@ struct SliderRecovery {
         recoveringTimeout = false
         if reason == .timeout, wasConnected || continuing,
            timeoutAttempts < 3 {
-            retryDelay = [0.25, 0.5, 1.0][timeoutAttempts]
+            // If setup itself keeps timing out, the driver may still be
+            // suspended. Leave the last attempt until after two 2 s setup
+            // deadlines plus the backoffs. A live session that briefly
+            // reconnected keeps the shorter delay.
+            retryDelay = [0.25, 0.5, continuing ? 4.5 : 1.0][timeoutAttempts]
             timeoutAttempts += 1
             recoveringTimeout = true
             retry = true

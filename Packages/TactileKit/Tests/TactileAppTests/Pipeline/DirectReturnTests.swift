@@ -65,7 +65,17 @@ final class DirectReturnTests: XCTestCase {
         }
     }
 
-    private func exerciseTrial(_ cycle: Int) throws {
+    func testTenFourTrackTrialsWithLongStallsOnEitherSide() throws {
+        for cycle in 0..<10 {
+            for delay in [3.0, 6.0, 9.0] {
+                try exerciseTrial(cycle, driverDelay: delay)
+                try exerciseTrial(cycle, receiverDelay: delay)
+            }
+        }
+    }
+
+    private func exerciseTrial(_ cycle: Int, driverDelay: TimeInterval = 0,
+                               receiverDelay: TimeInterval = 0) throws {
         let h = try ModelHarness(settings: DeskFixture.settings)
         defer { h.cleanUp() }
         let device = DeskFixture.ilitekHandle
@@ -116,6 +126,7 @@ final class DirectReturnTests: XCTestCase {
             let source = DirectSource(touchscreen: panelID, display: target.display)
             XCTAssertTrue(sessions.insert(source.session).inserted)
             var receiver = DirectReceiver(source: source)
+            var clientEndTime: TimeInterval?
             route.register(pipeline.id, source: source, check: check, send: { frame in
                 do {
                     let messages = try wire.append(Wire.encode(.frame(frame)))
@@ -129,10 +140,11 @@ final class DirectReturnTests: XCTestCase {
                 }
             }, end: { cause in
                 ended.append(cause)
-                bank.apply(receiver.cancel(cause, now: h.clock)) { _ in nil }
+                let now = clientEndTime ?? h.clock
+                bank.apply(receiver.cancel(cause, now: now)) { _ in nil }
                 XCTAssertTrue(bank.owners.isEmpty)
                 bank.reset()
-                recovery.ended(cause, silent: false, at: h.clock)
+                recovery.ended(cause, silent: false, at: now)
             })
             recovery.connected(at: h.clock)
             let t = h.clock + 0.01
@@ -144,11 +156,51 @@ final class DirectReturnTests: XCTestCase {
             XCTAssertEqual(bank.levels, [0.75, 0.25, 0.5, 0.75])
             h.send([glassFrame(t + 0.02, (2,0.625,0.6))], from: device)
             XCTAssertEqual(bank.owners.count, 1)
+            // Advance each endpoint's clock independently. The responsive
+            // side checks at 100 ms intervals. No wall-clock sleeps, live
+            // sockets or synthetic load on the Mac.
+            let last = h.clock
+            var nextAttempt = last
+            if reason == .timeout && (driverDelay > 0 || receiverDelay > 0) {
+                let service = DirectHeartbeat(setup: false, now: last)
+                let client = DirectHeartbeat(setup: false, now: last)
+                let serviceCheck = last + max(0.4, driverDelay)
+                let clientCheck = last + max(0.4, receiverDelay)
+                XCTAssertFalse(service.current(at: serviceCheck))
+                XCTAssertFalse(client.current(at: clientCheck))
+                nextAttempt = clientCheck
+                clientEndTime = clientCheck
+                h.clock = max(serviceCheck, clientCheck)
+            }
             route.revoke(reason)
             XCTAssertEqual(ended.last, reason)
-            XCTAssertEqual(recovery.consumeRetry(), reason == .timeout)
+            if reason == .timeout {
+                // A suspended driver cannot answer silent attempts. Charge
+                // each failed attempt the actual setup heartbeat allowance.
+                var attempts = 0
+                repeat {
+                    guard recovery.consumeRetry() else {
+                        XCTFail("No automatic return after driver delay \(driverDelay), receiver delay \(receiverDelay)")
+                        return
+                    }
+                    attempts += 1
+                    guard attempts <= 3 else { return XCTFail("Unbounded retry") }
+                    nextAttempt += recovery.retryDelay + 0.05
+                    let setup = DirectHeartbeat(setup: true, now: nextAttempt)
+                    let reply = max(nextAttempt, last + driverDelay) + 0.01
+                    if setup.current(at: reply) {
+                        nextAttempt = reply
+                        break
+                    }
+                    while setup.current(at: nextAttempt) { nextAttempt += 0.1 }
+                    recovery.ended(.timeout, silent: true, at: nextAttempt)
+                } while true
+            } else {
+                XCTAssertFalse(recovery.consumeRetry())
+            }
             XCTAssertFalse(pipeline.canStartDirect)
-            h.send([glassFrame(t + 0.1, (2,0.625,0.4)), glassFrame(t + 0.2)], from: device)
+            h.send([glassFrame(h.clock + 0.08, (2,0.625,0.4)), glassFrame(h.clock + 0.18)], from: device)
+            h.clock = max(nextAttempt, h.clock)
             XCTAssertTrue(pipeline.canStartDirect)
             XCTAssertEqual(h.outputs.events.count, taps)
             XCTAssertEqual(h.outputs.record.warps.count, warps)
