@@ -36,11 +36,35 @@ final class DirectRequests {
     private(set) var registrations: [UInt32: DirectAccess] = [:]
     private var listener: DirectListener?
 
+    // A wait has no router entry, approval prompt, timer or activity assertion.
+    // It only retains a private way to notify this specific authenticated app.
+    private struct PanelWait {
+        let scope: DirectApproval
+        let surface: DirectSurface
+        let pid: pid_t
+        let finish: (DirectEnd) -> Void
+    }
+    private var waits: [UUID: PanelWait] = [:]
+
+    func hasWindows(on id: TouchscreenID) -> Bool {
+        registrations.values.contains { $0.selected == id } || waits.values.contains { $0.scope.panel == id }
+    }
+
+    private func stopWaits(where matches: (DirectApproval) -> Bool) {
+        for (key, wait) in waits where matches(wait.scope) {
+            waits[key] = nil
+            wait.finish(.stopped)
+        }
+    }
+
     func stopWindows(on id: TouchscreenID) {
+        stopWaits { $0.panel == id }
         for entry in Array(registrations.values) where entry.selected == id { entry.stop() }
+        if pendingScope?.panel == id { pending?.finish(.stopped) }
     }
 
     private func stopAllWindows() {
+        stopWaits { _ in true }
         for entry in Array(registrations.values) { entry.stop() }
     }
     var automaticSetupAvailable: Bool { listener != nil }
@@ -60,6 +84,7 @@ final class DirectRequests {
     }
 
     func shutdown() {
+        access?.model?.directDevicesChanged = nil
         stopAllWindows()
         listener?.stop()
         listener = nil
@@ -67,6 +92,7 @@ final class DirectRequests {
     }
 
     func forget(_ scope: DirectApproval) {
+        stopWaits { $0 == scope }
         for entry in Array(registrations.values) where entry.approved == scope { entry.stop() }
         if pendingScope == scope { pending?.finish(.stopped) }
         do {
@@ -114,7 +140,6 @@ final class DirectRequests {
     func forgetPanel(_ id: TouchscreenID) -> Bool {
         stopWindows(on: id)
         if access?.selected == id { access?.stop() }
-        if pendingScope?.panel == id { pending?.finish(.stopped) }
         do {
             var current = try store.read()
             let matches = current.items.filter { $0.panel == id }
@@ -170,15 +195,104 @@ final class DirectRequests {
         }
     }
 
+    enum Preparation {
+        case refused(DirectEnd)
+        case waiting(DirectApproval)
+        case live(TouchPipeline)
+    }
+
+    func prepare(_ surface: DirectSurface, model: TactileModel, interactive: Bool,
+                 identifier: String, team: String, signature: Data) -> Preparation {
+        if let pipeline = model.directPipeline(on: surface.display),
+           pipeline.driving.displayFrame == surface.screen { return .live(pipeline) }
+        // Never subscribe an unknown caller, an interactive request or a
+        // one-session grant. An absent panel still has a stored pairing.
+        if !interactive, model.inputs.settings.isOn, model.inputs.isSessionActive,
+           model.inputs.hasAccessibilityAccess, !model.inputs.isAsleep,
+           let display = model.inputs.displays.first(where: { $0.displayID == surface.display }),
+           display.frame == surface.screen, !display.uuid.isEmpty, !signature.isEmpty,
+           let saved = try? store.read() {
+            let matches = saved.items.filter { scope in
+                guard scope.identifier == identifier, scope.team == team, scope.signature == signature,
+                      scope.display == display.uuid,
+                      let settings = model.inputs.settings.touchscreens[scope.panel], settings.isOn,
+                      settings.pairing?.display.uuid == scope.display else { return false }
+                return model.needsFirstDirectTouch(scope.panel) ||
+                    !model.inputs.records.values.contains(scope.panel)
+            }
+            if matches.count == 1 { return .waiting(matches[0]) }
+        }
+        if model.needsFirstDirectTouch(on: surface.display) { return .refused(.firstTouch) }
+        return .refused(.device)
+    }
+
+    /// Wake once on a model change, including the first report after USB
+    /// enumeration. A wake is a hint to start over, never a registration.
+    func awaitPanel(_ scope: DirectApproval, surface: DirectSurface, pid: pid_t,
+                    model: TactileModel, finish: @escaping (DirectEnd) -> Void) -> UUID? {
+        guard waits.count < 16,
+              !waits.values.contains(where: { $0.pid == pid && $0.surface.window == surface.window })
+        else { return nil }
+        let key = UUID()
+        waits[key] = PanelWait(scope: scope, surface: surface, pid: pid, finish: finish)
+        model.directDevicesChanged = { [weak self, weak model] in
+            guard let self, let model else { return }
+            self.devicesChanged(model)
+        }
+        return key
+    }
+
+    private func devicesChanged(_ model: TactileModel) {
+        for (key, wait) in waits {
+            let scope = wait.scope
+            let inputs = model.inputs
+            let reason: DirectEnd
+            if !inputs.settings.isOn || !inputs.isSessionActive || !inputs.hasAccessibilityAccess ||
+                inputs.isAsleep || inputs.isQuitting ||
+                inputs.settings.touchscreens[scope.panel]?.isOn != true ||
+                inputs.settings.touchscreens[scope.panel]?.pairing?.display.uuid != scope.display {
+                reason = .stopped
+            } else if !inputs.displays.contains(where: {
+                $0.displayID == wait.surface.display && $0.uuid == scope.display && $0.frame == wait.surface.screen
+            }) {
+                reason = .geometry
+            } else if let pipeline = model.directPipeline(on: wait.surface.display) {
+                guard pipeline.id == scope.panel, pipeline.driving.mapping.display.uuid == scope.display else {
+                    waits[key] = nil
+                    wait.finish(.rejected)
+                    continue
+                }
+                reason = (try? store.read().decision(for: scope, interactive: false)) == .allow ? .device : .rejected
+            } else {
+                continue
+            }
+            waits[key] = nil
+            wait.finish(reason)
+        }
+    }
+
+    private func wait(_ channel: DirectChannel, for scope: DirectApproval, surface: DirectSurface,
+                      model: TactileModel) {
+        guard let key = awaitPanel(scope, surface: surface, pid: channel.pid, model: model,
+                                   finish: { channel.finish($0) }) else { channel.finish(.busy); return }
+        channel.onEnd = { [weak self] _ in self?.waits[key] = nil }
+        clear()
+        guard channel.send(.waitingForPanel) else { channel.finish(.transport); return }
+        channel.waitForPanel()
+    }
+
     private func evaluate(_ channel: DirectChannel, surface: DirectSurface, interactive: Bool) {
         guard let access, access.selected == nil, let model = access.model,
               AXIsProcessTrusted() else { channel.finish(.device); return }
-        if model.needsFirstDirectTouch(on: surface.display) {
-            channel.finish(.firstTouch)
+        let pipeline: TouchPipeline
+        switch prepare(surface, model: model, interactive: interactive, identifier: channel.identity.identifier,
+                       team: channel.identity.team, signature: channel.signature) {
+        case .refused(let reason): channel.finish(reason); return
+        case .waiting(let scope):
+            wait(channel, for: scope, surface: surface, model: model)
             return
+        case .live(let ready): pipeline = ready
         }
-        guard let pipeline = model.directPipeline(on: surface.display),
-              pipeline.driving.displayFrame == surface.screen else { channel.finish(.device); return }
         let mapping = pipeline.driving
         let display = mapping.mapping.display
         let scope = DirectApproval(identifier: channel.identity.identifier, team: channel.identity.team,

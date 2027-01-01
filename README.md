@@ -114,7 +114,9 @@ Direct touches are off by default. A [compatible app](docs/direct-touches.md) ca
 
 With either approval, switching apps ends the drag and keeps the window registered. Only the front window can receive direct touches. Switch back and start a fresh drag, or tap a visible slider once to bring its window forward, lift, then drag. That first tap leaves the value unchanged.
 
-Direct Sliders opens on the last display where it received approval when that screen is available and the window fits. If it opens elsewhere, check the paired display in Tactile’s **Settings** and move the whole window there. **Allow & Remember** lets the same signed build use its saved approval after relaunch.
+Direct Sliders opens on the last display where it received approval when that screen is available and the window fits. If it opens elsewhere, check the paired display in Tactile’s **Settings** and move the whole window there.
+
+With **Allow & Remember**, you can open the two apps in either order. If Tactile is waiting for the touchscreen after a restart or after you plug it back in, tap the paired screen once and lift. When the sliders say **Direct**, start a fresh drag. You don’t need to switch windows or approve the same app again.
 
 A fresh tap or gesture outside the sliders goes to macOS as usual. If a finger leaves the sliders during a drag, lift all fingers before starting another. Tap **Stop** to end direct input.
 

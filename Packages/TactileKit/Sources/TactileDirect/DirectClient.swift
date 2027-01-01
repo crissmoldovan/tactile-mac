@@ -70,6 +70,8 @@ package struct DirectSurface: Codable, Equatable, Sendable {
 
 public enum DirectStatus: Equatable, Sendable {
     case connecting
+    /// No input is routed until a fresh, fully checked registration succeeds.
+    case waitingForPanel
     case ready(DirectSource)
     case ended(DirectEnd)
 }
@@ -268,6 +270,35 @@ public final class DirectClient {
         link.onMessage = { [weak self, weak link, weak view] packet in
             guard let self, let link, let view else {
                 link?.finish(.invalid)
+                return
+            }
+            if case .waitingForPanel = packet {
+                guard !interactive, let window = view.window else { link.finish(.invalid); return }
+                // The original silent attempt still observes focus loss and close.
+                // Moving these controls also invalidates the pending surface.
+                for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                             NSWindow.didChangeScreenNotification, NSWindow.willBeginSheetNotification] {
+                    self.observations.append(NotificationCenter.default.addObserver(
+                        forName: name, object: window, queue: .main
+                    ) { [weak link] _ in
+                        MainActor.assumeIsolated { link?.finish(.focus) }
+                    })
+                }
+                link.onMessage = nil
+                link.onEnd = { [weak self, weak view] reason in
+                    guard let self else { return }
+                    // Only the service's device-change signal starts a new silent
+                    // request. Stop, Forget, loss of focus and EOF are terminal.
+                    guard reason == .device, let view else { self.ended(reason); return }
+                    self.removeObservations()
+                    self.channel = nil
+                    do {
+                        guard try DirectSurface.read(view) == original else { throw DirectEnd.focus }
+                        try self.resumeIfAllowed(in: view)
+                    } catch { self.ended(error as? DirectEnd ?? .transport) }
+                }
+                link.waitForPanel()
+                self.status(.waitingForPanel)
                 return
             }
             if case .presentingApproval = packet {

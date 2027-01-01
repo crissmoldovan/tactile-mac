@@ -9,6 +9,55 @@ import TactileScreens
 /// windows, signed peers, hardware or Keychain entries are involved.
 @MainActor
 final class DirectReturnTests: XCTestCase {
+    func testColdReceiverFirstObservesBackgroundLaunchWithoutActivation() throws {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        let window = try XCTUnwrap(panel.prepareSliderLayout().window)
+        defer { window.close() }
+        let center = NotificationCenter()
+        var matches = false
+        panel.observeWorkspace(center, isTactile: { _ in matches })
+        let launched = Notification(name: NSWorkspace.didLaunchApplicationNotification, object: nil,
+            userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        center.post(launched)
+        XCTAssertNil(panel.scheduledReturn)
+        matches = true
+        center.post(launched)
+        let attempt = try XCTUnwrap(panel.scheduledReturn, "Background launch missed the waiting window")
+        panel.observeService(.current, launched: true)
+        XCTAssertTrue(panel.scheduledReturn === attempt, "One launch can produce both kinds of notification")
+        panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        XCTAssertTrue(attempt.isCancelled)
+        XCTAssertNil(panel.scheduledReturn)
+        panel.handle(.ended(.stopped))
+        panel.observeService(nil)
+        center.post(launched)
+        XCTAssertNil(panel.scheduledReturn)
+    }
+
+    func testRegisteredWindowChecksOnceOnDeviceLossAndStopCancelsReturn() throws {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        let window = try XCTUnwrap(panel.prepareSliderLayout().window)
+        defer { window.close() }
+        panel.handle(.connecting)
+        panel.handle(.ready(DirectSource(touchscreen: UUID(), display: 7)))
+        panel.handle(.ended(.device))
+        let first = try XCTUnwrap(panel.scheduledReturn)
+        panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        XCTAssertTrue(first.isCancelled)
+        panel.handle(.connecting)
+        panel.handle(.waitingForPanel)
+        XCTAssertTrue(panel.setupButton.isHidden)
+        XCTAssertEqual(panel.toggle.title, "Stop")
+        XCTAssertFalse(panel.statusText.contains("Reconnect"))
+        panel.handle(.ended(.device))
+        XCTAssertNil(panel.scheduledReturn, "An unsuccessful probe must not loop")
+        panel.handle(.ended(.stopped))
+        panel.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        XCTAssertNil(panel.scheduledReturn)
+    }
+
     func testDemoLaunchUsesLastVerifiedDisplayEvenAfterDesktopRearrangement() {
         let size = CGSize(width: 760, height: 508)
         let paired = CGRect(x: -2560, y: -770, width: 2560, height: 1440)

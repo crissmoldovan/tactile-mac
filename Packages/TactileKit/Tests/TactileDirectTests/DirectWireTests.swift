@@ -5,6 +5,18 @@ import XCTest
 @testable import TactileDirect
 
 final class DirectWireTests: XCTestCase {
+    func testWaitingAndWakeStayOrderedAcrossSplitReads() throws {
+        var wire = Wire()
+        let waiting = try Wire.encode(.waitingForPanel)
+        let wake = try Wire.encode(.end(.device))
+        XCTAssertTrue(try wire.append(Data(waiting.dropLast())).isEmpty)
+        let messages = try wire.append(Data(waiting.suffix(1)) + wake)
+        XCTAssertEqual(messages.count, 2)
+        guard case .waitingForPanel = messages.first, case .end(.device) = messages.last else {
+            return XCTFail("The subscription must precede the wake")
+        }
+    }
+
     func testUnavailableWindowSlowsBothEndsAndWakesBetweenTicks() {
         var client = DirectHeartbeat(setup: false, now: 0)
         var service = client

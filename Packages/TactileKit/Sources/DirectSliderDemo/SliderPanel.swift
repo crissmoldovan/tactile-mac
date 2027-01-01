@@ -15,6 +15,11 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var requestOnReturn = false
     private var silent = false
     private var requestingApproval = false
+    private var isTactile: (NSRunningApplication) -> Bool = { _ in false }
+    private var runningAppsObservation: NSKeyValueObservation?
+    private var launchObservation: NSKeyValueObservation?
+    private var observedService: NSRunningApplication?
+    private var launchHandled = false
     private var recovery = SliderRecovery()
     private let windowReturn = DirectWindowReturn()
     private(set) var scheduledReturn: DispatchWorkItem?
@@ -60,6 +65,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
             self.label.stringValue = self.requestingApproval
                 ? "Look for Tactile’s approval on this screen. Stay in these two apps."
                 : "Connecting… Lift your fingers."
+        case .waitingForPanel:
+            label.stringValue = "Waiting for the paired touchscreen. Tap it once and lift."
         case .ready:
             windowReturn.cancel()
             self.recovery.connected()
@@ -87,6 +94,11 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
                     guard let self, self.connection == .standby, self.recovery.canReturn else { return }
                     self.scheduleReturn()
                 }
+            } else if reason == .device && wasConnected && recovery.canReturn {
+                // One silent check after device loss. Only a remembered app
+                // can wait for the panel, and another refusal cannot loop.
+                label.stringValue = "Checking the paired touchscreen…"
+                scheduleReturn(retryAfter: 0.1)
             } else if recovery.consumeRetry() {
                 label.stringValue = reason == .leftControls
                     ? "A finger left the sliders. Lift your fingers to resume."
@@ -122,8 +134,16 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         directLog.notice("Slider app started")
         _ = prepareSliderLayout()
         window.delegate = self
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(workspaceActivated(_:)),
-            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        observeWorkspace(NSWorkspace.shared.notificationCenter)
+        // A menu-bar app can start without activating. Observe the actual
+        // process list as well as the workspace launch notification.
+        runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial, .new]) {
+            [weak self] _, _ in
+            Task { @MainActor in
+                self?.observeService(NSRunningApplication.runningApplications(
+                    withBundleIdentifier: DirectInstallation.identifier).first)
+            }
+        }
         let screens = NSScreen.screens.compactMap { screen -> (String, CGRect)? in
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
                   let uuid = Self.screenUUID(id.uint32Value) else { return nil }
@@ -331,6 +351,49 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         scheduleReturn()
     }
 
+    func observeWorkspace(_ center: NotificationCenter, isTactile: @escaping (NSRunningApplication) -> Bool = {
+        $0.bundleIdentifier == DirectInstallation.identifier
+    }) {
+        self.isTactile = isTactile
+        center.addObserver(self, selector: #selector(workspaceLaunched(_:)),
+            name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        center.addObserver(self, selector: #selector(workspaceActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    }
+
+    @objc private func workspaceLaunched(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              isTactile(app) else { return }
+        observeService(app, launched: true)
+    }
+
+    func observeService(_ app: NSRunningApplication?, launched: Bool = false) {
+        if observedService != app {
+            launchObservation = nil
+            launchHandled = false
+            observedService = app
+        }
+        guard let app, !launchHandled else { return }
+        if !launched && !app.isFinishedLaunching {
+            guard launchObservation == nil else { return }
+            launchObservation = app.observe(\.isFinishedLaunching, options: [.initial, .new]) {
+                [weak self] service, _ in
+                guard service.isFinishedLaunching else { return }
+                Task { @MainActor in
+                    guard self?.observedService == service else { return }
+                    self?.observeService(service, launched: true)
+                }
+            }
+            return
+        }
+        launchHandled = true
+        launchObservation = nil
+        guard !requestOnReturn, setupTask == nil, connection != .running else { return }
+        // A launch notification is only a wake-up. The SDK authenticates
+        // the actual service and checks the foreground window independently.
+        scheduleReturn()
+    }
+
     @objc private func workspaceActivated(_ note: Notification) {
         let current = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         if current?.processIdentifier == getpid() { scheduleReturn() }
@@ -424,6 +487,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     public func applicationWillTerminate(_ notification: Notification) {
+        runningAppsObservation = nil
+        launchObservation = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         cancelReturn(.stopped)
         setupTask?.cancel()

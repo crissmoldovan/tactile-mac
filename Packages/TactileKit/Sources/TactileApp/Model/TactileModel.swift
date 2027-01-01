@@ -74,6 +74,7 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
     public private(set) var steadySnapshot: AppSnapshot
 
     @ObservationIgnored let direct = DirectRouter()
+    @ObservationIgnored var directDevicesChanged: (() -> Void)?
     @ObservationIgnored var forgetDirectApprovals: ((TouchscreenID) -> Bool)?
     private let source: TouchscreenSource
     private let displays: DisplaySource
@@ -693,6 +694,7 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
             applyOnce()
             rounds += 1
         } while mustApplyAgain && rounds < 8 && !hasShutDown
+        if !mustApplyAgain && !hasShutDown { directDevicesChanged?() }
         if mustApplyAgain, !hasShutDown {
             ModelLog.model.error("Still changing after \(rounds) rounds; the next change resolves again")
         }

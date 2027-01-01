@@ -24,7 +24,7 @@ public enum DirectInstallation: Equatable, Sendable {
     case missing, untrusted, update, ready
     public enum Stage: Sendable { case checking, downloading, verifying, installing, opening }
 
-    static let identifier = OfficialBuild.bundleIdentifier
+    package static let identifier = OfficialBuild.bundleIdentifier
     static let minimum = ReleaseVersion(major: 0, minor: 8, patch: 0)
     static let signature = SecurityCodeSignatureCheck(
         requirement: SecurityCodeSignatureCheck.developerIDRequirement + " and notarized")

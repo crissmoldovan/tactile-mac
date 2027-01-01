@@ -129,6 +129,7 @@ package struct AppIdentity {
 
 package enum DirectMessage: Codable {
     case setup(DirectSurface, interactive: Bool)
+    case waitingForPanel
     case presentingApproval
     case approved
     case request(DirectSurface)
@@ -360,6 +361,7 @@ package final class DirectChannel {
     private var wire = Wire()
     private var stopped = false
     private var heartbeat: DirectHeartbeat
+    private var waitingForPanel = false
     private var lastTick = ProcessInfo.processInfo.systemUptime
     package var onMessage: ((DirectMessage) -> Void)?
     package var onResumed: (() -> Void)?
@@ -404,6 +406,15 @@ package final class DirectChannel {
         timer.schedule(deadline: .now() + interval, repeating: interval)
     }
 
+    /// A one-shot readiness subscription on an authenticated setup stream.
+    /// It can only end. A new stream must pass every check to carry input.
+    package func waitForPanel() {
+        guard !stopped, heartbeat.setup, !waitingForPanel else { finish(.invalid); return }
+        waitingForPanel = true
+        onTick = nil
+        timer.schedule(deadline: .distantFuture)
+    }
+
     package func sendAvailability(_ value: Bool, echo: Bool = false) -> Bool {
         if value && !echo { heartbeat.requestedReturn() }
         return send(.availability(value, sent: ProcessInfo.processInfo.systemUptime))
@@ -415,6 +426,9 @@ package final class DirectChannel {
     }
 
     package func send(_ message: DirectMessage) -> Bool {
+        if waitingForPanel {
+            guard case .end = message else { return false }
+        }
         if case .frame = message, !heartbeat.canCarryFrames { return false }
         guard !stopped, samePeer(), let data = try? Wire.encode(message) else { return false }
         if case .request = message { heartbeat.registering() }
@@ -423,6 +437,7 @@ package final class DirectChannel {
 
     private func pulse() -> Bool {
         guard !stopped else { return false }
+        if waitingForPanel { return true }
         if heartbeat.awaitingEcho { return true }
         guard send(.heartbeat(ProcessInfo.processInfo.systemUptime)) else {
             finish(.transport, notify: false)
@@ -432,7 +447,7 @@ package final class DirectChannel {
     }
 
     private func tick() {
-        guard !stopped else { return }
+        guard !stopped, !waitingForPanel else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard heartbeat.current(at: now) else { timedOut("timer", at: now); return }
         lastTick = now
@@ -458,6 +473,14 @@ package final class DirectChannel {
         do {
             for message in try wire.append(Data(bytes.prefix(count))) {
                 if stopped { break }
+                if waitingForPanel {
+                    switch message {
+                    case .heartbeat: continue // In flight before the peer saw the wait.
+                    case .end(let reason): finish(reason, notify: false)
+                    default: finish(.invalid)
+                    }
+                    return
+                }
                 let now = ProcessInfo.processInfo.systemUptime
                 if case .request = message { heartbeat.registering() }
                 guard heartbeat.current(at: now) else { timedOut("read", at: now); break }

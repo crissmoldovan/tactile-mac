@@ -5,6 +5,145 @@ import TactileScreens
 @testable import TactileApp
 
 final class DirectApprovalTests: XCTestCase {
+    @MainActor func testColdDriverFirstWaitsForTheFirstReportWithoutAnotherRequest() throws {
+        try checkColdPanel(unplug: false)
+    }
+
+    @MainActor func testColdReplugKeepsTheSavedWindowWithoutAnotherFocusEvent() throws {
+        try checkColdPanel(unplug: true)
+    }
+
+    @MainActor private func checkColdPanel(unplug: Bool) throws {
+        typealias D = DeskFixture
+        let h = try ModelHarness(settings: D.settings)
+        defer { h.cleanUp() }
+        let store = MemoryApprovals()
+        let service = DirectRequests(store: store)
+        let display = D.hdmi
+        let app = scope(panel: D.ilitekID.rawValue, display: display.uuid)
+        store.value.apply(.remember, to: app)
+        let surface = DirectSurface(window: 7, display: display.displayID, screen: display.frame,
+            bounds: display.frame.insetBy(dx: 20, dy: 20), region: display.frame.insetBy(dx: 60, dy: 60), scale: 1)
+        @MainActor func prepare() -> DirectRequests.Preparation {
+            service.prepare(surface, model: h.model, interactive: false, identifier: app.identifier,
+                            team: app.team, signature: app.signature)
+        }
+        if !unplug { h.source.statusWhenTaken[D.ilitekHandle] = D.taken(origin: .undetermined) }
+        h.source.plugIn(D.ilitek())
+        h.model.start()
+        var wakes = [DirectEnd]()
+        if unplug {
+            guard case .live = prepare() else { return XCTFail("Expected initial routing") }
+            h.source.unplug(D.ilitekHandle)
+            guard case .waiting(let saved) = prepare(), saved == app else {
+                return XCTFail("Unplug lost the saved window instead of awaiting the panel")
+            }
+            XCTAssertNotNil(service.awaitPanel(saved, surface: surface, pid: 123, model: h.model) { wakes.append($0) })
+            h.source.statusWhenTaken[D.ilitekHandle] = D.taken(origin: .undetermined)
+            h.source.plugIn(D.ilitek())
+        }
+        XCTAssertTrue(h.model.needsFirstDirectTouch(on: display.displayID))
+        guard case .waiting(let saved) = prepare(), saved == app else {
+            return XCTFail("A remembered window was refused before its first touch")
+        }
+        if !unplug {
+            XCTAssertNotNil(service.awaitPanel(saved, surface: surface, pid: 123, model: h.model) { wakes.append($0) })
+        }
+        XCTAssertTrue(service.hasWindows(on: app.panel))
+        XCTAssertTrue(wakes.isEmpty)
+        XCTAssertNil(h.model.directPipeline(on: display.displayID))
+        h.source.change(D.ilitekHandle) { $0.status = D.taken(origin: .touchInterface) }
+        XCTAssertEqual(wakes, [.device], "The model change alone must wake the waiting client")
+        XCTAssertFalse(service.hasWindows(on: app.panel))
+        h.model.resolveAndApply()
+        XCTAssertEqual(wakes.count, 1)
+        guard case .live(let pipeline) = prepare() else { return XCTFail("First report did not unlock the pipeline") }
+        XCTAssertEqual(pipeline.id, app.panel)
+        XCTAssertEqual(store.writes, 0)
+    }
+
+    @MainActor func testColdWaitRequiresExactRememberedScopeAndSilentRequest() throws {
+        typealias D = DeskFixture
+        let h = try ModelHarness(settings: D.settings)
+        defer { h.cleanUp() }
+        h.source.statusWhenTaken[D.ilitekHandle] = D.taken(origin: .undetermined)
+        h.source.plugIn(D.ilitek())
+        h.model.start()
+        let store = MemoryApprovals()
+        let service = DirectRequests(store: store)
+        let display = D.hdmi
+        let app = scope(panel: D.ilitekID.rawValue, display: display.uuid)
+        let surface = DirectSurface(window: 7, display: display.displayID, screen: display.frame,
+            bounds: display.frame.insetBy(dx: 20, dy: 20), region: display.frame.insetBy(dx: 60, dy: 60), scale: 1)
+        @MainActor func refused(_ request: DirectApproval, interactive: Bool = false) -> Bool {
+            if case .refused = service.prepare(surface, model: h.model, interactive: interactive,
+                    identifier: request.identifier, team: request.team, signature: request.signature) { return true }
+            return false
+        }
+        XCTAssertTrue(refused(app))
+        store.value.apply(.once, to: app)
+        XCTAssertTrue(refused(app))
+        store.value.apply(.deny, to: app)
+        XCTAssertTrue(refused(app))
+        for mismatch in [scope(panel: D.stripID.rawValue, display: display.uuid),
+                         scope(panel: D.ilitekID.rawValue, display: "different")] {
+            store.value.apply(.remember, to: mismatch)
+            XCTAssertTrue(refused(app))
+            store.value.forget(mismatch)
+        }
+        store.value.apply(.remember, to: app)
+        XCTAssertFalse(refused(app))
+        XCTAssertTrue(refused(app, interactive: true))
+        XCTAssertTrue(refused(scope("org.example.Other")))
+        XCTAssertTrue(refused(scope(team: "ABCDE22345")))
+        XCTAssertTrue(refused(scope(signature: 9)))
+        store.unreadable = true
+        XCTAssertTrue(refused(app))
+        store.unreadable = false
+        service.forget(app)
+        XCTAssertTrue(refused(app))
+        XCTAssertFalse(service.hasWindows(on: app.panel))
+    }
+
+    @MainActor func testColdWaitCannotOutliveRevocationOrGrantFromMissingStorage() throws {
+        typealias D = DeskFixture
+        enum Change: CaseIterable { case stop, forget, forgetPanel, shutdown, lostPermission, changedStore, corruptStore }
+        for change in Change.allCases {
+            let h = try ModelHarness(settings: D.settings)
+            defer { h.cleanUp() }
+            h.source.statusWhenTaken[D.ilitekHandle] = D.taken(origin: .undetermined)
+            h.source.plugIn(D.ilitek())
+            h.model.start()
+            let store = MemoryApprovals()
+            let service = DirectRequests(store: store)
+            let display = D.hdmi
+            let app = scope(panel: D.ilitekID.rawValue, display: display.uuid)
+            store.value.apply(.remember, to: app)
+            let surface = DirectSurface(window: 7, display: display.displayID, screen: display.frame,
+                bounds: display.frame.insetBy(dx: 20, dy: 20), region: display.frame.insetBy(dx: 60, dy: 60), scale: 1)
+            var ends = [DirectEnd]()
+            XCTAssertNotNil(service.awaitPanel(app, surface: surface, pid: 123, model: h.model) { ends.append($0) })
+            XCTAssertNil(service.awaitPanel(app, surface: surface, pid: 123, model: h.model) { _ in
+                XCTFail("Duplicate wait was installed")
+            })
+            switch change {
+            case .stop: service.stopWindows(on: app.panel)
+            case .forget: service.forget(app)
+            case .forgetPanel: XCTAssertTrue(service.forgetPanel(app.panel))
+            case .shutdown: service.shutdown()
+            case .lostPermission: h.conditions.setAccessibility(false)
+            case .changedStore: store.value.forget(app)
+            case .corruptStore: store.unreadable = true
+            }
+            h.source.change(D.ilitekHandle) { $0.status = D.taken(origin: .touchInterface) }
+            h.conditions.setAccessibility(true)
+            XCTAssertEqual(ends, [change == .changedStore || change == .corruptStore ? .rejected : .stopped],
+                           "Unexpected wake after \(change)")
+            XCTAssertFalse(service.hasWindows(on: app.panel))
+            XCTAssertTrue(service.registrations.isEmpty)
+        }
+    }
+
     func testApprovalFollowsRequestingWindowOnAnotherScreen() {
         let panel = CGSize(width: 500, height: 300)
         for screen in [CGRect(x: -2000, y: -300, width: 2000, height: 1200),
