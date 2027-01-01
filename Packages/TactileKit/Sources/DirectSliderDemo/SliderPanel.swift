@@ -247,6 +247,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .busy: "Already connected. Stop before reconnecting."
         case .covered: "Show all sliders. Move Settings or other windows aside."
         case .device: "Move this window to the paired display. Check touch settings in Tactile."
+        case .panelReady: "Checking saved access…"
         case .timeout: "Connection expired. Choose this app again."
         case .rejected: "Lift all fingers and check the touch settings."
         case .stopped: "Stopped. Lift all fingers."

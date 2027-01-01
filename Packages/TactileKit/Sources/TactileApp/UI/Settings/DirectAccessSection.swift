@@ -9,11 +9,15 @@ struct DirectAccessSection: View {
 
     var body: some View {
         Section("Direct touches") {
-            if !touchscreen.isConnected {
-                Text("This touchscreen is disconnected. You can still remove saved approvals.")
-            } else if requests.hasWindows(on: touchscreen.id) {
-                Text("Multi-touch is on for approved apps when their controls are in front.")
+            if requests.hasWindows(on: touchscreen.id) {
+                if touchscreen.isConnected {
+                    Text("Multi-touch is on for approved apps when their controls are in front.")
+                } else {
+                    Text("An approved app is waiting for this touchscreen. Stopping keeps its saved approval.")
+                }
                 Button("Stop direct touches") { requests.stopWindows(on: touchscreen.id) }
+            } else if !touchscreen.isConnected {
+                Text("This touchscreen is disconnected. You can still remove saved approvals.")
             } else if access.selected == touchscreen.id {
                 LabeledContent("Allowed app", value: access.app)
                 Text(access.message)

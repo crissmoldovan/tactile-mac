@@ -8,11 +8,11 @@ final class DirectWireTests: XCTestCase {
     func testWaitingAndWakeStayOrderedAcrossSplitReads() throws {
         var wire = Wire()
         let waiting = try Wire.encode(.waitingForPanel)
-        let wake = try Wire.encode(.end(.device))
+        let wake = try Wire.encode(.end(.panelReady))
         XCTAssertTrue(try wire.append(Data(waiting.dropLast())).isEmpty)
         let messages = try wire.append(Data(waiting.suffix(1)) + wake)
         XCTAssertEqual(messages.count, 2)
-        guard case .waitingForPanel = messages.first, case .end(.device) = messages.last else {
+        guard case .waitingForPanel = messages.first, case .end(.panelReady) = messages.last else {
             return XCTFail("The subscription must precede the wake")
         }
     }

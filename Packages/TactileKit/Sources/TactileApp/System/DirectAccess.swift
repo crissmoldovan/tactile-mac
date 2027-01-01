@@ -297,6 +297,7 @@ final class DirectAccess {
         case .covered: "Move overlapping windows away from the controls."
         case .firstTouch: "Tap the touchscreen once and lift your finger."
         case .device: "Check the paired display and touchscreen settings."
+        case .panelReady: "Checking saved access…"
         case .rejected: "Touch interrupted. Lift your fingers and try again."
         case .invalid: "Tactile couldn’t verify the app or its control window."
         case .busy: "Lift all fingers before trying again."

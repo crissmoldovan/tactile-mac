@@ -289,7 +289,8 @@ public final class DirectClient {
                     guard let self else { return }
                     // Only the service's device-change signal starts a new silent
                     // request. Stop, Forget, loss of focus and EOF are terminal.
-                    guard reason == .device, let view else { self.ended(reason); return }
+                    guard reason == .panelReady else { self.ended(reason); return }
+                    guard let view else { self.ended(.focus); return }
                     self.removeObservations()
                     self.channel = nil
                     do {

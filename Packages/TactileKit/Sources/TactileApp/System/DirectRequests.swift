@@ -262,7 +262,7 @@ final class DirectRequests {
                     wait.finish(.rejected)
                     continue
                 }
-                reason = (try? store.read().decision(for: scope, interactive: false)) == .allow ? .device : .rejected
+                reason = (try? store.read().decision(for: scope, interactive: false)) == .allow ? .panelReady : .rejected
             } else {
                 continue
             }

@@ -15,6 +15,8 @@ public struct DirectPoint: Equatable, Codable, Sendable {
 public enum DirectEnd: String, Codable, Sendable, Error {
     case stopped, focus, covered, geometry, device, rejected, timeout, transport, invalid, busy
     case firstTouch, outside, leftControls
+    /// Ends a waiting stream only. The client must authenticate again.
+    case panelReady
 
     public init(from decoder: Decoder) throws {
         // A newer peer can give a more specific reason for ending a session.

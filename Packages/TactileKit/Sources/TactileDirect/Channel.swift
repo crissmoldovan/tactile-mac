@@ -511,6 +511,8 @@ package final class DirectChannel {
                         onResumed()
                     }
                 case let .end(reason):
+                    // A wake is only valid on the waiting stream handled above.
+                    guard reason != .panelReady else { finish(.invalid, notify: false); return }
                     if reason == .timeout { directLog.notice("Timeout reported by peer") }
                     finish(reason, notify: false)
                 default: onMessage?(message)

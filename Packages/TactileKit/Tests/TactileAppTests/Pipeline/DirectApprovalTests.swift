@@ -53,7 +53,7 @@ final class DirectApprovalTests: XCTestCase {
         XCTAssertTrue(wakes.isEmpty)
         XCTAssertNil(h.model.directPipeline(on: display.displayID))
         h.source.change(D.ilitekHandle) { $0.status = D.taken(origin: .touchInterface) }
-        XCTAssertEqual(wakes, [.device], "The model change alone must wake the waiting client")
+        XCTAssertEqual(wakes, [.panelReady], "The model change alone must wake the waiting client")
         XCTAssertFalse(service.hasWindows(on: app.panel))
         h.model.resolveAndApply()
         XCTAssertEqual(wakes.count, 1)
@@ -127,7 +127,13 @@ final class DirectApprovalTests: XCTestCase {
                 XCTFail("Duplicate wait was installed")
             })
             switch change {
-            case .stop: service.stopWindows(on: app.panel)
+            case .stop:
+                h.source.unplug(D.ilitekHandle)
+                XCTAssertTrue(service.hasWindows(on: app.panel))
+                service.stopWindows(on: app.panel)
+                XCTAssertFalse(service.hasWindows(on: app.panel))
+                XCTAssertEqual(store.value.decision(for: app, interactive: false), .allow)
+                h.source.plugIn(D.ilitek())
             case .forget: service.forget(app)
             case .forgetPanel: XCTAssertTrue(service.forgetPanel(app.panel))
             case .shutdown: service.shutdown()
