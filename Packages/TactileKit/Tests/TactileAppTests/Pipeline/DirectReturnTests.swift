@@ -9,6 +9,28 @@ import TactileScreens
 /// windows, signed peers, hardware or Keychain entries are involved.
 @MainActor
 final class DirectReturnTests: XCTestCase {
+    func testDemoLaunchUsesLastVerifiedDisplayEvenAfterDesktopRearrangement() {
+        let size = CGSize(width: 760, height: 508)
+        let paired = CGRect(x: -2560, y: -770, width: 2560, height: 1440)
+        let other = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let screens = [("other", other), ("paired", paired)]
+        XCTAssertEqual(SliderPanel.launchOrigin(saved: "paired", screens: screens, size: size),
+                       CGPoint(x: -1660, y: -304))
+        let moved = [("paired", other), ("other", paired)]
+        XCTAssertEqual(SliderPanel.launchOrigin(saved: "paired", screens: moved, size: size),
+                       CGPoint(x: 580, y: 286))
+        for id in [nil, "", "disconnected"] {
+            XCTAssertNil(SliderPanel.launchOrigin(saved: id, screens: screens, size: size))
+        }
+        XCTAssertNil(SliderPanel.launchOrigin(saved: "paired", screens: screens + [("paired", other)], size: size))
+        XCTAssertNil(SliderPanel.launchOrigin(saved: "paired", screens: [("paired", .zero)], size: size))
+        for hint in [SliderPanel.resumeHint(.device), SliderPanel.setupHint(.device),
+                     SliderPanel.connectionHint(.device)] {
+            XCTAssertTrue(hint.contains("paired display"))
+            XCTAssertTrue(hint.contains("Tactile"))
+        }
+    }
+
     func testEnabledWindowReturnsWhenWorkspaceCatchesUpWithoutAnotherFocusEvent() async {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),

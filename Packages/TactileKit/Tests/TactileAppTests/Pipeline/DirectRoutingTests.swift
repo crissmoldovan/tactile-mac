@@ -342,6 +342,37 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertTrue(out.record.warps.isEmpty)
     }
 
+    func testReceiverExitDuringDragDoesNotHandHeldContactsToNextWindow() {
+        let (p, router, out, _) = setupRoute()
+        router.revoke(.stopped)
+        let a = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
+        let b = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
+        let first = Capture(), second = Capture()
+        for (source, capture) in [(a, first), (b, second)] {
+            router.register(p.id, source: source, check: { _ in nil },
+                            send: { capture.frames.append($0); return true },
+                            end: { capture.failures.append($0) },
+                            interrupt: { _ in XCTFail(); return false })
+        }
+        router.setAvailable(b.session, false)
+        p.handle(glassFrame(1, (1,0.2,0.3), (2,0.8,0.4)))
+        p.handle(glassFrame(1.02, (1,0.2,0.6), (2,0.8,0.2)))
+        router.unregister(a.session, .transport)
+        router.setAvailable(b.session, true)
+        p.handle(glassFrame(1.04, (2,0.8,0.5), (3,0.4,0.6)))
+        p.handle(glassFrame(1.06, (3,0.4,0.7)))
+        p.handle(glassFrame(1.08))
+        XCTAssertEqual(first.failures, [.transport])
+        XCTAssertEqual(first.frames.map { $0.points.count }, [2,2])
+        XCTAssertTrue(second.frames.isEmpty)
+        p.handle(glassFrame(1.10, (1,0.2,0.5)))
+        p.handle(glassFrame(1.12))
+        XCTAssertEqual(second.frames.map { $0.points.count }, [1,0])
+        XCTAssertTrue(second.failures.isEmpty)
+        XCTAssertTrue(out.events.isEmpty)
+        XCTAssertTrue(out.record.warps.isEmpty)
+    }
+
     func testFirstDragAfterSwitchIgnoresOnlyOurHiddenIndicatorAndSystemCursor() {
         let (p, router, out, capture) = setupRoute()
         router.revoke(.stopped)

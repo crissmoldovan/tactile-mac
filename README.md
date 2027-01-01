@@ -112,9 +112,9 @@ Direct touches are off by default. A [compatible app](docs/direct-touches.md) ca
 3. In Direct Sliders, choose **Continue**. Look for **Tactile • Direct touches** over the app on the same display. Check the display and app identity. Choose **Allow Once** for this session or **Allow & Remember** to let that signed build reconnect on this touchscreen. **Don’t Allow** leaves direct input off. Keep the controls in front, clear of other windows, and wait for confirmation.
 4. Touch the controls. Each finger can operate a separate control. Tactile suppresses mouse events, scrolling and gestures for those touches.
 
-With **Allow & Remember**, switch windows normally. The sliders keep their values while you use another app. Bringing the sliders back to the front and uncovering them restores direct input automatically. If you tap an inactive slider, the tap brings the window forward. Lift, then drag when **Direct** appears.
+With either approval, switching apps ends the drag and keeps the window registered. Only the front window can receive direct touches. Switch back and start a fresh drag, or tap a visible slider once to bring its window forward, lift, then drag. That first tap leaves the value unchanged.
 
-Approved windows stay registered when you switch apps. Only the front window can receive direct touches. Switching away ends the drag. Switch back and start a fresh drag, or tap a visible slider once to bring its window forward, lift, then drag. That first tap leaves the value unchanged.
+Direct Sliders opens on the last display where it received approval when that screen is available and the window fits. If it opens elsewhere, check the paired display in Tactile’s **Settings** and move the whole window there. **Allow & Remember** lets the same signed build use its saved approval after relaunch.
 
 A fresh tap or gesture outside the sliders goes to macOS as usual. If a finger leaves the sliders during a drag, lift all fingers before starting another. Tap **Stop** to end direct input.
 

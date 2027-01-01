@@ -37,7 +37,15 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         self.tracks.needsDisplay = true
         self.label.stringValue = self.tracks.bank.owners.isEmpty ? "Direct • Drag two or more tracks"
             : "Direct • \(self.tracks.bank.owners.count) captured"
-    }, onStatus: { [weak self] status in self?.handle(status) })
+    }, onStatus: { [weak self] status in
+        guard let self else { return }
+        // Remember placement only after Tactile has accepted this window.
+        // A screen preference never grants access.
+        if case .ready(let source) = status, let uuid = Self.screenUUID(source.display) {
+            UserDefaults.standard.set(uuid, forKey: Self.lastScreen)
+        }
+        self.handle(status)
+    })
 
     func handle(_ status: DirectStatus) {
         switch status {
@@ -94,13 +102,39 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public override init() { super.init() }
 
+    private static let lastScreen = "lastDirectDisplayUUID"
+
+    private static func screenUUID(_ id: CGDirectDisplayID) -> String? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id) else { return nil }
+        return CFUUIDCreateString(nil, uuid.takeRetainedValue()) as String
+    }
+
+    static func launchOrigin(saved: String?, screens: [(String, CGRect)], size: CGSize) -> CGPoint? {
+        guard let saved, !saved.isEmpty else { return nil }
+        let matches = screens.filter { $0.0 == saved }
+        guard matches.count == 1, let frame = matches.first?.1,
+              frame.width >= size.width, frame.height >= size.height else { return nil }
+        return CGPoint(x: frame.minX + floor((frame.width - size.width) / 2),
+                       y: frame.minY + floor((frame.height - size.height) / 2))
+    }
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
         directLog.notice("Slider app started")
         _ = prepareSliderLayout()
         window.delegate = self
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(workspaceActivated(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        window.center()
+        let screens = NSScreen.screens.compactMap { screen -> (String, CGRect)? in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                  let uuid = Self.screenUUID(id.uint32Value) else { return nil }
+            return (uuid, screen.visibleFrame)
+        }
+        if let origin = Self.launchOrigin(saved: UserDefaults.standard.string(forKey: Self.lastScreen),
+                                          screens: screens, size: window.frame.size) {
+            window.setFrameOrigin(origin)
+        } else {
+            window.center()
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         directLog.notice("Slider window shown: \(self.window.isVisible, privacy: .public), key: \(self.window.isKeyWindow, privacy: .public)")
@@ -173,7 +207,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .invalid where wasConnected: "Connection ended. Choose Reconnect."
         case .focus: "Tap a slider to return, then drag."
         case .busy: "The gesture took too long to finish. Lift your fingers and choose Reconnect."
-        case .device: "Check the display and touch settings in Tactile."
+        case .device: connectionHint(reason)
         case .covered: connectionHint(reason)
         case .outside: "A touch started outside the sliders. Choose Reconnect to resume."
         case .leftControls: "A finger left the sliders. Lift your fingers before the next drag."
@@ -191,7 +225,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         case .invalid: "Couldn’t verify the local Tactile connection."
         case .busy: "Already connected. Stop before reconnecting."
         case .covered: "Show all sliders. Move Settings or other windows aside."
-        case .device: "Check the touchscreen in Tactile."
+        case .device: "Move this window to the paired display. Check touch settings in Tactile."
         case .timeout: "Connection expired. Choose this app again."
         case .rejected: "Lift all fingers and check the touch settings."
         case .stopped: "Stopped. Lift all fingers."
