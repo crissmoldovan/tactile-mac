@@ -237,7 +237,10 @@ package final class DirectListener {
 struct DirectHeartbeat {
     private(set) var setup: Bool
     private(set) var unavailable = false
+    private(set) var returning = false
+    private var returnRequests = 0
     private var last: TimeInterval
+    private static let liveLimit: TimeInterval = 0.3
 
     init(setup: Bool, now: TimeInterval) {
         self.setup = setup
@@ -245,14 +248,22 @@ struct DirectHeartbeat {
     }
 
     var intervalMS: Int { unavailable ? 1000 : 100 }
-    var tolerance: TimeInterval { setup ? 2 : (unavailable ? 3 : 0.3) }
+    // A timer firing between the request and its echo must not be
+    // mistaken for proof that the client has processed the echo.
+    var awaitingEcho: Bool { returnRequests > 0 }
+    mutating func requestedReturn() { returnRequests += 1 }
+    var canCarryFrames: Bool { !setup && !unavailable && !returning }
+    var tolerance: TimeInterval { setup ? 2 : (canCarryFrames ? Self.liveLimit : 3) }
 
     // Both endpoints switch on receipt, never speculatively on send.
-    // A return is itself a fresh pulse, even between background ticks.
+    // On return, resume the fast timer but keep delivery off until a
+    // fresh pulse. Redrawing a window can delay the echo on the main queue.
     mutating func receiveAvailability(_ value: Bool, sent: TimeInterval, at now: TimeInterval) -> Bool {
-        guard !setup, unavailable == value, sent <= now, now - sent <= 0.3,
+        guard !setup, unavailable == value, sent <= now, now - sent <= tolerance,
               current(at: now) else { return false }
         unavailable = !value
+        returning = value
+        if value && awaitingEcho { returnRequests -= 1 }
         last = now
         return true
     }
@@ -265,6 +276,12 @@ struct DirectHeartbeat {
 
     mutating func receive(_ sent: TimeInterval, at now: TimeInterval) -> Bool {
         guard current(at: now), sent <= now, now - sent <= tolerance else { return false }
+        if returning {
+            // Both processes use system uptime. Consume queued pulses, but
+            // never let them renew the deadline or reopen delivery.
+            guard sent >= last, now - sent <= Self.liveLimit else { return true }
+            returning = false
+        }
         last = now
         return true
     }
@@ -308,6 +325,7 @@ package final class DirectChannel {
     private var heartbeat: DirectHeartbeat
     private var lastTick = ProcessInfo.processInfo.systemUptime
     package var onMessage: ((DirectMessage) -> Void)?
+    package var onResumed: (() -> Void)?
     package var onEnd: ((DirectEnd) -> Void)?
     package var onTick: (() -> Void)?
 
@@ -349,8 +367,9 @@ package final class DirectChannel {
         timer.schedule(deadline: .now() + interval, repeating: interval)
     }
 
-    package func sendAvailability(_ value: Bool) -> Bool {
-        send(.availability(value, sent: ProcessInfo.processInfo.systemUptime))
+    package func sendAvailability(_ value: Bool, echo: Bool = false) -> Bool {
+        if value && !echo { heartbeat.requestedReturn() }
+        return send(.availability(value, sent: ProcessInfo.processInfo.systemUptime))
     }
 
     private func samePeer() -> Bool {
@@ -359,9 +378,20 @@ package final class DirectChannel {
     }
 
     package func send(_ message: DirectMessage) -> Bool {
+        if case .frame = message, !heartbeat.canCarryFrames { return false }
         guard !stopped, samePeer(), let data = try? Wire.encode(message) else { return false }
         if case .request = message { heartbeat.registering() }
         return data.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) == $0.count }
+    }
+
+    private func pulse() -> Bool {
+        guard !stopped else { return false }
+        if heartbeat.awaitingEcho { return true }
+        guard send(.heartbeat(ProcessInfo.processInfo.systemUptime)) else {
+            finish(.transport, notify: false)
+            return false
+        }
+        return true
     }
 
     private func tick() {
@@ -370,7 +400,7 @@ package final class DirectChannel {
         guard heartbeat.current(at: now) else { timedOut("timer", at: now); return }
         lastTick = now
         onTick?()
-        if !stopped && !send(.heartbeat(ProcessInfo.processInfo.systemUptime)) { finish(.transport, notify: false) }
+        _ = pulse()
     }
 
     private func readAvailable() {
@@ -397,20 +427,28 @@ package final class DirectChannel {
                 switch message {
                 case let .availability(value, sent):
                     guard heartbeat.receiveAvailability(value, sent: sent, at: now) else {
-                        if now - sent > 0.3 {
+                        if now - sent > heartbeat.tolerance {
                             timedOut("availability timestamp", at: now, age: now - sent)
                         } else { finish(.invalid) }
                         return
                     }
                     scheduleHeartbeat()
                     onMessage?(message)
-                case .frame where heartbeat.unavailable:
+                    if value && !pulse() { return }
+                case .frame where !heartbeat.canCarryFrames:
                     finish(.invalid)
                     return
                 case let .heartbeat(time):
+                    let wasReturning = heartbeat.returning
                     guard heartbeat.receive(time, at: now) else {
                         timedOut("heartbeat timestamp", at: now, age: now - time)
                         return
+                    }
+                    if wasReturning, !heartbeat.returning, let onResumed {
+                        // On the service, put a fresh pulse ahead of any
+                        // frame. The receiver can then leave its own wait.
+                        guard pulse() else { return }
+                        onResumed()
                     }
                 case let .end(reason):
                     if reason == .timeout { directLog.notice("Timeout reported by peer") }
@@ -439,6 +477,7 @@ package final class DirectChannel {
         let ended = onEnd
         onEnd = nil
         onMessage = nil
+        onResumed = nil
         onTick = nil
         ended?(reason)
     }

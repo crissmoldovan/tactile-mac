@@ -229,8 +229,11 @@ final class DirectAccess {
                 channel?.finish(.invalid)
                 return
             }
-            router.setAvailable(source.session, available)
-            if !channel.sendAvailability(available) { channel.finish(.transport) }
+            if !available { router.setAvailable(source.session, false) }
+            if !channel.sendAvailability(available, echo: true) { channel.finish(.transport) }
+        }
+        channel.onResumed = { [weak router] in
+            router?.setAvailable(source.session, true)
         }
         channel.onTick = { [weak model, weak pipeline, weak channel] in
             guard let model, let pipeline, model.directPipeline(for: id) === pipeline,

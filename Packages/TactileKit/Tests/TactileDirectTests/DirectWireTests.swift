@@ -22,24 +22,75 @@ final class DirectWireTests: XCTestCase {
             }
             XCTAssertTrue(service.receive(t + 1, at: t + 1.05))
             XCTAssertTrue(client.receive(t + 1, at: t + 1.06))
+            client.requestedReturn()
+            XCTAssertTrue(client.awaitingEcho)
             XCTAssertTrue(service.receiveAvailability(true, sent: t + 1.8, at: t + 1.81))
             XCTAssertTrue(client.receiveAvailability(true, sent: t + 1.81, at: t + 1.82))
+            XCTAssertFalse(client.awaitingEcho)
+            XCTAssertFalse(service.canCarryFrames)
+            XCTAssertFalse(client.canCarryFrames)
+            XCTAssertTrue(service.receive(t + 1.82, at: t + 1.83))
+            XCTAssertTrue(client.receive(t + 1.83, at: t + 1.84))
             for peer in [service, client, foreground] {
+                XCTAssertTrue(peer.canCarryFrames)
                 XCTAssertEqual(peer.intervalMS, 100)
                 XCTAssertEqual(peer.tolerance, 0.3)
-                XCTAssertFalse(peer.current(at: t + 2.13))
+                XCTAssertFalse(peer.current(at: t + 2.15))
             }
         }
     }
 
-    func testDelayedReturnCannotEnableDeliveryOrExtendADeadSession() {
+    func testDelayedRedrawWaitsForFreshPulseBeforeDelivering() {
+        for delay in [0.24, 0.45, 1.2] {
+            var service = DirectHeartbeat(setup: false, now: 0)
+            var client = service
+            XCTAssertTrue(service.receiveAvailability(false, sent: 0, at: 0.01))
+            XCTAssertTrue(client.receiveAvailability(false, sent: 0.01, at: 0.02))
+            client.requestedReturn()
+            let accepted = 0.1 + delay
+            let drawn = accepted + delay
+            XCTAssertTrue(service.receiveAvailability(true, sent: 0.1, at: accepted))
+            XCTAssertTrue(service.current(at: drawn))
+            XCTAssertFalse(service.canCarryFrames)
+            XCTAssertTrue(client.awaitingEcho)
+            XCTAssertTrue(client.receiveAvailability(true, sent: accepted, at: drawn))
+            XCTAssertFalse(client.awaitingEcho)
+            XCTAssertTrue(client.receive(accepted, at: drawn))
+            XCTAssertFalse(client.canCarryFrames)
+            XCTAssertTrue(service.receive(drawn, at: drawn + 0.01))
+            XCTAssertTrue(service.canCarryFrames)
+            XCTAssertTrue(client.receive(drawn + 0.01, at: drawn + 0.02))
+            XCTAssertTrue(client.canCarryFrames)
+            XCTAssertFalse(service.current(at: drawn + 0.32))
+            XCTAssertFalse(client.current(at: drawn + 0.33))
+        }
+    }
+
+    func testSecondWithdrawalWhileReturningAndUnansweredReturn() {
+        var client = DirectHeartbeat(setup: false, now: 0)
+        client.requestedReturn()
+        client.requestedReturn()
+        XCTAssertTrue(client.receiveAvailability(false, sent: 0, at: 0.01))
+        XCTAssertTrue(client.receiveAvailability(true, sent: 0.02, at: 0.03))
+        XCTAssertTrue(client.awaitingEcho)
+        XCTAssertTrue(client.receiveAvailability(false, sent: 0.04, at: 0.05))
+        XCTAssertFalse(client.returning)
+        XCTAssertFalse(client.canCarryFrames)
+        XCTAssertTrue(client.receiveAvailability(true, sent: 0.06, at: 0.07))
+        XCTAssertFalse(client.awaitingEcho)
+        XCTAssertTrue(client.receive(0.08, at: 1.1))
+        XCTAssertFalse(client.canCarryFrames)
+        XCTAssertFalse(client.current(at: 3.08))
+    }
+
+    func testInvalidReturnCannotEnableDeliveryOrExtendADeadSession() {
         var beat = DirectHeartbeat(setup: true, now: 1)
         XCTAssertFalse(beat.receiveAvailability(false, sent: 1, at: 1))
         beat.registering()
         XCTAssertFalse(beat.receiveAvailability(true, sent: 1, at: 1))
         XCTAssertTrue(beat.receiveAvailability(false, sent: 1, at: 1.01))
         XCTAssertFalse(beat.receiveAvailability(false, sent: 1.1, at: 1.11))
-        XCTAssertFalse(beat.receiveAvailability(true, sent: 1.2, at: 2))
+        XCTAssertFalse(beat.receiveAvailability(true, sent: 0.2, at: 3.5))
         XCTAssertFalse(beat.receiveAvailability(true, sent: 2.1, at: 2))
         XCTAssertFalse(beat.receiveAvailability(true, sent: 4.1, at: 4.11))
         XCTAssertTrue(beat.unavailable)
