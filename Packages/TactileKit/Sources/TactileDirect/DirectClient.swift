@@ -41,14 +41,14 @@ package struct DirectSurface: Codable, Equatable, Sendable {
             && view.visibleRect.contains(bounds)
     }
 
-    @MainActor static func read(_ view: NSView) throws -> Self {
+    @MainActor static func read(_ view: NSView, logRefusal: Bool = true) throws -> Self {
         guard let w = view.window, NSApp.isActive, w.isKeyWindow, w.isVisible, !w.isMiniaturized,
               w.attachedSheet == nil, w.occlusionState.contains(.visible) else {
-            directLog.error("Window refused: inactive, hidden or covered")
+            if logRefusal { directLog.error("Window refused: inactive, hidden or covered") }
             throw DirectEnd.focus
         }
         guard fullyVisible(view) else {
-            directLog.error("Surface refused: hidden, empty or clipped")
+            if logRefusal { directLog.error("Surface refused: hidden, empty or clipped") }
             throw DirectEnd.covered
         }
         guard let id = w.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
@@ -393,7 +393,8 @@ public final class DirectClient {
 
     private func validate() {
         guard let view, let surface, view.window != nil else { channel?.finish(.stopped); return }
-        guard let current = try? DirectSurface.read(view) else {
+        // A registered window being in the background is ordinary.
+        guard let current = try? DirectSurface.read(view, logRefusal: false) else {
             setAvailable(false)
             return
         }

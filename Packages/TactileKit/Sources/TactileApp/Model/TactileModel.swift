@@ -464,7 +464,7 @@ public final class TactileModel: AppModel, TouchscreenSourceDelegate {
     }
 
     func clearDirectOverlay(on display: UInt32) -> Int? {
-        (outputs as? LivePipelineOutputs)?.closeDirectOverlay(on: display)
+        (outputs as? LivePipelineOutputs)?.hideDirectOverlay(on: display)
     }
 
     func directPipeline(on display: UInt32) -> TouchPipeline? {

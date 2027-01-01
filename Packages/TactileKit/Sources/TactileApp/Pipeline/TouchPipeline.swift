@@ -255,13 +255,20 @@ public final class TouchPipeline {
         let live = filter.live(fingers, at: frame.time, surfaceSize: surface)
         // Direct delivery owns a complete group or none of it. It never borrows
         // the arbiter, including on lift, rejection and the first failed write.
+        // A focus tap may still be waiting for a second click. Only retire
+        // that wait when the next fresh group actually wins a direct route.
+        let settlingTap = first && engine.isSettlingTap && outputs.arbiter.owner == id
+            && !holdsPointerForSwipe(at: frame.time)
         if let direct, direct.handles(id),
            direct.consume(id, display: driving.displayID, time: frame.time, fingers: live,
                           clear: fingers.isEmpty, first: first,
-                          idle: observer == nil && !ignoringUntilNoneCounts && !engine.needsTicks
-                              && sessionEndDue == nil && !ownsOpenSwipe && outputs.arbiter.owner != id
+                          idle: observer == nil && !ignoringUntilNoneCounts
+                              && (settlingTap || (!engine.needsTicks && outputs.arbiter.owner != id))
+                              && sessionEndDue == nil && !ownsOpenSwipe
                               && driving.options.fingerLimit != 1 && driving.mapping.content == nil,
-                          rejected: filter.mustCancel) {
+                          rejected: filter.mustCancel, beforeCapture: {
+                              if settlingTap { cancelInFlight(at: frame.time, because: .takenOver) }
+                          }) {
             return
         }
         if filter.mustCancel { cutShort(at: frame.time, fingersStillCounting: !live.isEmpty) }

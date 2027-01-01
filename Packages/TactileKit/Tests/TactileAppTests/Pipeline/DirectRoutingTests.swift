@@ -340,6 +340,93 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertTrue(out.record.warps.isEmpty)
     }
 
+    func testFirstDragAfterSwitchIgnoresOnlyOurHiddenIndicatorAndSystemCursor() {
+        let (p, router, out, capture) = setupRoute()
+        router.revoke(.stopped)
+        capture.failures.removeAll()
+        let source = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
+        let screen = CGRect(x: -2560, y: -770, width: 2560, height: 1440)
+        let bounds = CGRect(x: -1525, y: -402, width: 760, height: 508)
+        let surface = DirectSurface(window: 7, display: source.display, screen: screen, bounds: bounds,
+                                    region: bounds.insetBy(dx: 24, dy: 110), scale: 1)
+        func row(_ number: Int, _ pid: pid_t, _ level: Int32, _ rect: CGRect) -> [String: Any] {
+            [kCGWindowNumber as String: number, kCGWindowOwnerPID as String: pid,
+             kCGWindowLayer as String: level, kCGWindowBounds as String: rect.dictionaryRepresentation]
+        }
+        let target = row(7, 42, 0, bounds)
+        let indicator = row(8, getpid(), CGWindowLevelForKey(.assistiveTechHighWindow), screen)
+        let cursor = row(9, 468, CGWindowLevelForKey(.cursorWindow),
+                         CGRect(x: -994, y: -59, width: 28, height: 40))
+        var rows = [target]
+        router.register(p.id, source: source, check: { points in
+            WindowEligibility.evaluate(surface, pid: 42, points: points, hiddenIndicator: 8,
+                                       isWindowServer: { $0 == 468 }, windows: rows)
+        }, send: { capture.frames.append($0); return true },
+           end: { capture.failures.append($0) }, interrupt: { _ in XCTFail(); return false })
+        for (index, group) in [[cursor, target], [indicator, target], [cursor, indicator, target]].enumerated() {
+            router.setAvailable(source.session, false)
+            rows = group
+            router.setAvailable(source.session, true)
+            let t = Double(index + 1)
+            p.handle(glassFrame(t, (1,0.46,0.41), (2,0.63,0.48)))
+            p.handle(glassFrame(t + 0.03, (1,0.46,0.45), (2,0.63,0.43)))
+            p.handle(glassFrame(t + 0.06))
+            p.tick(at: t + 0.8)
+            XCTAssertEqual(capture.frames.count, (index + 1) * 3)
+        }
+        XCTAssertEqual(capture.frames.map { $0.points.count }, [2,2,0,2,2,0,2,2,0])
+        XCTAssertTrue(capture.failures.isEmpty)
+        XCTAssertTrue(out.events.isEmpty)
+        XCTAssertTrue(out.record.warps.isEmpty)
+    }
+
+    func testTapToFocusThenImmediateFreshDragDoesNotBecomeADoubleClick() {
+        let (p, router, out, capture) = setupRoute()
+        router.revoke(.stopped)
+        capture.failures.removeAll()
+        let source = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
+        router.register(p.id, source: source, check: { _ in nil },
+                        send: { capture.frames.append($0); return true },
+                        end: { capture.failures.append($0) }, interrupt: { _ in XCTFail(); return false })
+        router.setAvailable(source.session, false)
+        p.handle(glassFrame(1, (1,0.3,0.3)))
+        p.handle(glassFrame(1.05))
+        XCTAssertTrue(capture.frames.isEmpty)
+        XCTAssertEqual(out.count(.down), 1)
+        XCTAssertEqual(out.count(.up), 1)
+        XCTAssertFalse(p.canStartDirect)
+        router.setAvailable(source.session, true)
+        let events = out.events.count
+        let warps = out.record.warps.count
+        p.handle(glassFrame(1.13, (2,0.3,0.3)))
+        p.handle(glassFrame(1.17, (2,0.3,0.5), (3,0.7,0.4)))
+        p.handle(glassFrame(1.20))
+        p.tick(at: 2)
+        XCTAssertEqual(capture.frames.map { $0.points.count }, [1,2,0])
+        XCTAssertEqual(out.events.count, events)
+        XCTAssertEqual(out.record.warps.count, warps)
+        XCTAssertNil(out.arbiter.owner)
+        XCTAssertTrue(capture.failures.isEmpty)
+    }
+
+    func testRealCoverStillReceivesAnOrdinaryDoubleClick() {
+        let (p, router, out, capture) = setupRoute()
+        router.revoke(.stopped)
+        capture.failures.removeAll()
+        let source = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
+        router.register(p.id, source: source, check: { _ in .covered },
+                        send: { _ in XCTFail(); return false },
+                        end: { capture.failures.append($0) }, interrupt: { _ in XCTFail(); return false })
+        p.handle(glassFrame(1, (1,0.3,0.3)))
+        p.handle(glassFrame(1.05))
+        p.handle(glassFrame(1.13, (2,0.3,0.3)))
+        p.handle(glassFrame(1.18))
+        p.tick(at: 2)
+        XCTAssertEqual(out.events.filter { $0.kind == .down }.map(\.clickState), [1,2])
+        XCTAssertEqual(out.events.filter { $0.kind == .up }.map(\.clickState), [1,2])
+        XCTAssertTrue(capture.failures.isEmpty)
+    }
+
     func testCoverCancelsOnlyTheDragAndUncoverNeedsNoNewRegistration() {
         let (p, route, out, c) = setupRoute()
         route.revoke(.stopped)

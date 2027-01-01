@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import ApplicationServices
 import UniformTypeIdentifiers
 import Observation
@@ -43,7 +44,6 @@ final class DirectAccess {
     @ObservationIgnored private var expiry: DispatchWorkItem?
 
     @ObservationIgnored private var requestBegan: TimeInterval?
-    @ObservationIgnored private var overlayNumber: Int?
     @ObservationIgnored private var obstruction: WindowObstruction?
     @ObservationIgnored private var coverageHint: String?
     @ObservationIgnored private var grantActivity: NSObjectProtocol?
@@ -182,19 +182,17 @@ final class DirectAccess {
         let check: ([CGPoint]) -> DirectEnd? = { [weak self, weak model, weak pipeline] points in
             guard let self, let model, let pipeline, model.directPipeline(for: id) === pipeline,
                   pipeline.driving == mapping, AXIsProcessTrusted() else { return .device }
-            if !points.isEmpty, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
-                if let number = model.clearDirectOverlay(on: surface.display) { self.overlayNumber = number }
-            }
-            return WindowEligibility.live(surface, pid: pid, points: points) { block in
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return .focus }
+            let indicator = model.clearDirectOverlay(on: surface.display)
+            return WindowEligibility.live(surface, pid: pid, points: points, hiddenIndicator: indicator) { block in
                 if self.obstruction != block {
                     self.obstruction = block
-                    self.coverageHint = block.describe(client: pid, overlay: self.overlayNumber)
+                    self.coverageHint = block.describe(client: pid, overlay: indicator)
                 }
             }
         }
         let decision = DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: elapsed,
                                               automatic: approved != nil) {
-            if let number = model.clearDirectOverlay(on: surface.display) { overlayNumber = number }
             return check([])
         }
         switch decision {
@@ -207,7 +205,6 @@ final class DirectAccess {
         case .ready:
             obstruction = nil
             coverageHint = nil
-            overlayNumber = nil
         }
         let source = DirectSource(touchscreen: UUID(), display: surface.display)
         let router = model.direct
@@ -285,7 +282,6 @@ final class DirectAccess {
         }
         obstruction = nil
         coverageHint = nil
-        overlayNumber = nil
         onStop?()
         onStop = nil
     }
@@ -315,11 +311,13 @@ struct WindowObstruction: Equatable {
 
     let pid: pid_t?
     let window: Int?
+    let layer: Int32?
     let bounds: CGRect?
 
     init(row: [String: Any], bounds: CGRect?) {
         pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
         window = (row[kCGWindowNumber as String] as? NSNumber)?.intValue
+        layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value
         self.bounds = bounds
     }
 
@@ -336,7 +334,7 @@ struct WindowObstruction: Equatable {
         let kind = kind(service: getpid(), settings: SettingsWindow.window?.windowNumber,
                         overlay: overlay, client: client)
         let rect = bounds.map { NSStringFromRect($0) } ?? "unreadable"
-        directLog.notice("Control area blocked: \(kind.rawValue, privacy: .public), owner PID \(pid ?? -1, privacy: .public), bounds \(rect, privacy: .public)")
+        directLog.notice("Control area blocked: \(kind.rawValue, privacy: .public), owner PID \(pid ?? -1, privacy: .public), layer \(layer ?? -1, privacy: .public), bounds \(rect, privacy: .public)")
         guard bounds != nil else { return "Tactile couldn’t verify the visible area. Bring the control window to the front." }
         switch kind {
         case .settings: return "Move the Settings window away from the controls."
@@ -355,17 +353,29 @@ struct WindowObstruction: Equatable {
 /// Window numbers are meaningful only with the authenticated process and
 /// display. Even another window of that process can obscure the controls.
 enum WindowEligibility {
+    // A window name, shape or level alone can't identify the system pointer.
+    // If the process path isn't available, keep treating the row as coverage.
+    static func isSystemServer(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+        return String(cString: path) == "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+    }
+
     @MainActor static func live(_ surface: DirectSurface, pid: pid_t, points: [CGPoint],
+                                hiddenIndicator: Int?,
                                 blocked: (WindowObstruction) -> Void) -> DirectEnd? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return .focus }
         guard CGDisplayIsOnline(surface.display) != 0, CGDisplayIsInMirrorSet(surface.display) == 0,
               CGDisplayBounds(surface.display) == surface.screen,
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else { return .geometry }
-        return evaluate(surface, pid: pid, points: points, windows: windows, blocked: blocked)
+        return evaluate(surface, pid: pid, points: points, hiddenIndicator: hiddenIndicator,
+                        isWindowServer: isSystemServer, windows: windows, blocked: blocked)
     }
 
     static func evaluate(_ surface: DirectSurface, pid: pid_t, points: [CGPoint],
+                         hiddenIndicator: Int? = nil, isWindowServer: (pid_t) -> Bool = { _ in false },
                          windows: [[String: Any]], blocked: (WindowObstruction) -> Void = { _ in }) -> DirectEnd? {
         guard surface.valid, pid > 0 else { return .invalid }
         let desktop = points.map { point in
@@ -379,10 +389,11 @@ enum WindowEligibility {
                 blocked(WindowObstruction(row: row, bounds: nil))
                 return .covered
             }
-            if (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value == surface.window {
-                guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
-                      (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                      rect == surface.bounds else { return .geometry }
+            let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+            let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value
+            let number = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value
+            if number == surface.window {
+                guard owner == pid, layer == 0, rect == surface.bounds else { return .geometry }
                 // An owned drag is always drained. Fresh desktop touches stay with macOS.
                 if !desktop.isEmpty && desktop.allSatisfy({ !surface.bounds.contains($0) }) { return .focus }
                 for point in points {
@@ -392,12 +403,14 @@ enum WindowEligibility {
                 return nil
             }
             if rect.intersects(surface.region) || desktop.contains(where: { rect.contains($0) }) {
+                if let hiddenIndicator, let number, number > 0, Int(number) == hiddenIndicator,
+                   owner == getpid(), layer == CGWindowLevelForKey(.assistiveTechHighWindow) { continue }
+                if layer == CGWindowLevelForKey(.cursorWindow), let owner, isWindowServer(owner) { continue }
                 blocked(WindowObstruction(row: row, bounds: rect))
                 return .covered
             }
             // Even a non-overlapping sibling can now be the key window.
-            if (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
-               (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 { return .focus }
+            if owner == pid, layer == 0 { return .focus }
         }
         return .focus
     }

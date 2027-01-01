@@ -99,6 +99,48 @@ final class DirectEligibilityTests: XCTestCase {
         XCTAssertNil(access.selected)
     }
 
+    func testIndicatorAndCursorExceptionsCannotHideRealWindows() {
+        let screen = CGRect(x: -1600, y: -300, width: 720, height: 480)
+        let surface = DirectSurface(window: 7, display: 2, screen: screen, bounds: screen,
+                                    region: screen.insetBy(dx: 20, dy: 20), scale: 1)
+        let cursor = CGWindowLevelForKey(.cursorWindow)
+        let indicator = CGWindowLevelForKey(.assistiveTechHighWindow)
+        func row(_ number: Int, _ pid: pid_t, _ level: Int32) -> [String: Any] {
+            [kCGWindowNumber as String: number, kCGWindowOwnerPID as String: pid,
+             kCGWindowBounds as String: screen.dictionaryRepresentation,
+             kCGWindowLayer as String: level, kCGWindowOwnerName as String: "Window Server"]
+        }
+        let target = row(7, 42, 0)
+        let hidden = row(8, getpid(), indicator)
+        let pointer = row(9, 468, cursor)
+        func reason(_ rows: [[String: Any]], hiddenID: Int? = 8) -> DirectEnd? {
+            WindowEligibility.evaluate(surface, pid: 42, points: [CGPoint(x: 0.4, y: 0.3)],
+                hiddenIndicator: hiddenID, isWindowServer: { $0 == 468 }, windows: rows)
+        }
+        XCTAssertNil(reason([hidden, pointer, target]))
+        XCTAssertEqual(reason([hidden, target], hiddenID: nil), .covered)
+        XCTAssertEqual(reason([hidden, pointer]), .focus)
+        for blocker in [row(8, 41, indicator), row(10, getpid(), indicator),
+                        row(8, getpid(), 0), row(11, 468, 0), row(12, 41, cursor),
+                        row(13, 42, 0), row(14, getpid(), cursor)] {
+            XCTAssertEqual(reason([hidden, pointer, blocker, target]), .covered)
+        }
+        XCTAssertFalse(WindowEligibility.isSystemServer(getpid()))
+    }
+
+    func testLocalCursorOwnerCanBeVerifiedWithoutOpeningAWindow() throws {
+        let cursor = CGWindowLevelForKey(.cursorWindow)
+        let rows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]
+        let row = rows?.first {
+            ($0[kCGWindowLayer as String] as? NSNumber)?.int32Value == cursor &&
+            ($0[kCGWindowOwnerName as String] as? String) == "Window Server"
+        }
+        guard let pid = (row?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else {
+            throw XCTSkip("No system cursor row in this session")
+        }
+        XCTAssertTrue(WindowEligibility.isSystemServer(pid))
+    }
+
     func testCoverageReportsOnlyTheFirstBlockingWindow() {
         let rect = CGRect(x: -1600, y: -300, width: 720, height: 480)
         let surface = DirectSurface(window: 7, display: 2, screen: rect, bounds: rect,

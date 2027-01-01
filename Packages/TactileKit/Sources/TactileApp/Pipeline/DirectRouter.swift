@@ -119,7 +119,8 @@ final class DirectRouter {
     }
 
     func consume(_ id: TouchscreenID, display: UInt32, time: TimeInterval, fingers: [Finger],
-                 clear: Bool, first: Bool, idle: Bool, rejected: Bool) -> Bool {
+                 clear: Bool, first: Bool, idle: Bool, rejected: Bool,
+                 beforeCapture: () -> Void) -> Bool {
         if drain(id, clear: clear) { return true }
         let points = fingers.map(\.location)
         let session: Registration
@@ -159,6 +160,7 @@ final class DirectRouter {
                 winner = candidate
             }
             guard let winner else { return false }
+            beforeCapture()
             session = winner
             owners[id] = session
         }

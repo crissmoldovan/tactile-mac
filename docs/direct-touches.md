@@ -131,7 +131,11 @@ One channel belongs to one verified window. Several approved windows can remain 
 
 ## Local connection
 
-Both peers must be Developer ID signed. The client pins the official Tactile identity. Tactile validates the selected bundle, then pins its signing identifier and team. Both ends validate the connected process using the kernel audit token, effective user, audit session and Security framework code requirement. A client-supplied PID or bundle name conveys no authority. The server verifies the foreground PID, display, window number, layer, rectangle and unobstructed surface. Any overlap with the control surface suspends delivery, including menus or sibling windows. Exclude system edges from the view. No blanket exception is made for window levels.
+Both peers must be Developer ID signed. The client pins the official Tactile identity. Tactile validates the selected bundle, then pins its signing identifier and team. Both ends validate the connected process using the kernel audit token, effective user, audit session and Security framework code requirement. A client-supplied PID or bundle name conveys no authority. The server verifies the foreground PID, display, window number, layer, rectangle and unobstructed surface. Menus, sibling windows and other overlapping windows block direct delivery. Exclude system edges from the view. No blanket exception is made for window levels.
+
+Tactile ignores two display-only objects during the window check. One is its own hidden, click-through touch indicator on the paired screen, matched by process, retained window number and indicator level. The other is the macOS cursor, matched by the system WindowServer executable and the cursor level. If identification fails, the overlap still blocks input. No app can register exceptions.
+
+After a tap brings a window forward, the next fresh drag can reach an eligible control during the desktop double-click interval. Only a successful direct selection ends that interval early. Ordinary double-clicks elsewhere still work. A held finger cannot turn into a new drag by switching apps.
 
 Version 1 uses a user-private directory under the per-user temporary directory and a mode 0600 Unix stream socket. It supports unsandboxed, same-login apps sharing that directory. Sandboxed apps require a separately designed rendezvous. There is no TCP endpoint, app-group entitlement, shared password or unsigned fallback. The supported API is the Swift product. Other languages should bind a native adapter built against that product.
 

@@ -198,8 +198,9 @@ final class DirectRequests {
             }
             let decision = DirectHandoff.evaluate(idle: pipeline.canStartDirect, elapsed: elapsed,
                                                   automatic: !interactive) {
-                _ = model.clearDirectOverlay(on: surface.display)
-                return WindowEligibility.live(surface, pid: channel.pid, points: [], blocked: { _ in })
+                let indicator = model.clearDirectOverlay(on: surface.display)
+                return WindowEligibility.live(surface, pid: channel.pid, points: [],
+                                              hiddenIndicator: indicator, blocked: { _ in })
             }
             switch decision {
             case .waiting: return
