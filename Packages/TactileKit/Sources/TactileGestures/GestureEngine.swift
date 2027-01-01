@@ -48,6 +48,22 @@ public final class GestureEngine {
         }
     }
 
+    /// Only the double-click interval remains after this particular lift.
+    /// A previous tap must not qualify a later scroll or other gesture.
+    package var isSettlingTap: Bool {
+        guard case .settling(let since) = phase else { return false }
+        return contacts.isEmpty && lastTap?.liftedAt == since
+    }
+
+    /// The focus click was already posted. Finish it normally so the
+    /// touchscreen's pointer return setting is still applied.
+    package func finishSettlingTap() -> [GestureAction] {
+        guard isSettlingTap else { return [] }
+        phase = .idle
+        lastTap = nil
+        return [.sessionEnded]
+    }
+
     /// Cuts the session short at once: closes whatever is in flight so no button stays held and no
     /// scroll, pinch or momentum stays open, then ends with `sessionCancelled`, never
     /// `sessionEnded`. Fingers still on the glass are then ignored until a frame arrives with none.

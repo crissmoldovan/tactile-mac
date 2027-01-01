@@ -22,6 +22,7 @@ It needs:
 - Two-finger scroll with momentum, pinch to zoom, and two-finger rotate.
 - Two-finger tap, or a long press, for a secondary click.
 - Three- and four-finger swipes for Spaces and Mission Control.
+- Direct touches for compatible apps. For example, each finger can move a different slider at the same time.
 - Palm rejection, and touches starting near the edge can be ignored.
 - Touch circles show where each finger lands. The pointer goes back where it was.
 - Each touchscreen is paired with its own display, and set up by touch: you click the screen, touch it, then touch four targets.
@@ -102,6 +103,29 @@ Before it installs anything, Tactile checks the download itself; the website is 
 
 **A build from source doesn't update itself.** Only the official build does: Tactile's bundle identifier, signed with the Developer ID. Any other build, ad hoc or a fork's, asks no site, and the menu says "Updates are off in this build of Tactile." So an official release never replaces a build of your own.
 
+## Direct touches
+
+Direct touches are off by default. A [compatible app](docs/direct-touches.md) can ask Tactile for individual contacts on one touchscreen. Ordinary apps continue to use pointer events and gestures.
+
+1. Use a multi-touch panel with exclusive access on an unmirrored display. Put the app's window entirely on the paired display. Tap the touchscreen once and lift.
+2. Select **Set Up Multi-Touch** in the receiving app. If Tactile is missing, **Download & Install Tactile** downloads the official release, verifies it, installs it in your account’s Applications folder and opens it. Follow the Mac prompts, pair your screen in Tactile and return to the app. If you have an older copy, use Tactile’s own updater.
+3. In Direct Sliders, choose **Continue**. Look for **Tactile • Direct touches** over the app on the same display. Check the display and app identity. Choose **Allow Once** for this session or **Allow & Remember** to let that signed build reconnect on this touchscreen. **Don’t Allow** leaves direct input off. Keep the controls in front, clear of other windows, and wait for confirmation.
+4. Touch the controls. Each finger can operate a separate control. Tactile suppresses mouse events, scrolling and gestures for those touches.
+
+With either approval, switching apps ends the drag and keeps the window registered. Only the front window can receive direct touches. Switch back and start a fresh drag, or tap a visible slider once to bring its window forward, lift, then drag. That first tap leaves the value unchanged.
+
+Direct Sliders opens on the last display where it received approval when that screen is available and the window fits. If it opens elsewhere, check the paired display in Tactile’s **Settings** and move the whole window there.
+
+With **Allow & Remember**, you can open the two apps in either order. If Tactile is waiting for the touchscreen after a restart or after you plug it back in, tap the paired screen once and lift. When the sliders say **Direct**, start a fresh drag. You don’t need to switch windows or approve the same app again.
+
+A fresh tap or gesture outside the sliders goes to macOS as usual. If a finger leaves the sliders during a drag, lift all fingers before starting another. Tap **Stop** to end direct input.
+
+In Tactile’s **Settings**, select your touchscreen and open **Direct touches**. **Stop direct touches** turns off automatic return. **Forget App** also removes saved access. After a change to the signed build or display, approve the new pairing.
+
+For manual setup, use **Choose an app…** in the same section and **Allow for one session**. Move Settings clear, then click **Use Manual Grant** in Direct Sliders within one minute. This button uses existing access and never opens an approval window.
+
+Developers can link the `TactileDirect` Swift package product and use [Direct Sliders](Tools/direct-sliders) as a four-slider example. Tactile handles the hardware and calibration. The receiving app needs no Input Monitoring permission. See the [integration guide](docs/direct-touches.md) for signing, window and sandbox requirements.
+
 ## Tools
 
 Three small Swift packages, for looking at touchscreens. Quit Tactile before you use them. Each prints its usage with `--help`.
@@ -125,8 +149,8 @@ TactileKit also has a check of its device layer: `swift run --package-path Packa
 | `Packages/TactileKit/` | Everything else: `TactileReading` (reports into contacts), `TactileScreens` (touchscreens, displays, pairing, settings), `TactileGestures` (the gesture engine), `TactileOutput` (events, pointer, circles), `TactileDevices` (the USB side, and the touchscreen check), `TactileUpdates` (the updater), `TactileSupport` (the check's report, and sending it) and `TactileApp` (the model and the interface) |
 | `Config/` | Signing and the update settings |
 | `Fixtures/surveys/` | Two recorded panel surveys, which the tests replay. Their serial numbers and display IDs are placeholders |
-| `Tools/` | `install.sh`, `release.sh` and the three tool packages |
-| `docs/` | The updates contract, and the touchscreen report the site takes |
+| `Tools/` | `install.sh`, `release.sh`, the three tool packages and the Direct Sliders example |
+| `docs/` | The updates contract and the direct touch integration guide |
 
 ## Licence
 

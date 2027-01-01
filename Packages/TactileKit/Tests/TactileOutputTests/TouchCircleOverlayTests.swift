@@ -34,6 +34,18 @@ final class TouchCircleOverlayTests: XCTestCase {
         layer.sublayers?.filter { $0.name == TouchCircleStyle.ringName } ?? []
     }
 
+    func testHiddenIndicatorKeepsItsOwnIdentityUntilClosed() throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.main else { throw XCTSkip("No display in this session") }
+        XCTAssertNil(overlay.hideForDirectInput())
+        overlay.prepare(on: screen)
+        let number = try XCTUnwrap(overlay.hideForDirectInput())
+        XCTAssertEqual(overlay.hideForDirectInput(), number)
+        XCTAssertFalse(NSApp.window(withWindowNumber: number)?.isVisible == true)
+        overlay.close()
+        XCTAssertNil(overlay.hideForDirectInput())
+    }
+
     func testSteadyLeadSurvivesOneNoisyStepAndSettlesOnStop() throws {
         func report(_ time: Double, _ x: CGFloat) {
             overlay.draw(fingers: [1: CGPoint(x: x / 1000, y: 0.5)], hollow: [], ringed: [],

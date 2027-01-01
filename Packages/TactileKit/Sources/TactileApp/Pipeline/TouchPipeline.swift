@@ -87,6 +87,11 @@ public final class TouchPipeline {
         case takenOver
     }
 
+    var direct: DirectRouter?
+    var canStartDirect: Bool {
+        !fingersOnGlass && !waitingForClear && !ignoringUntilNoneCounts && !hasStopped
+            && !engine.needsTicks && observer == nil && sessionEndDue == nil && outputs.arbiter.owner != id
+    }
     public let id: TouchscreenID
     /// What it drives with now.
     public private(set) var driving: Driving
@@ -176,6 +181,7 @@ public final class TouchPipeline {
     /// switched on can refuse a palm already down), and circles switched off go at once.
     public func update(_ driving: Driving) {
         guard !hasStopped else { return }
+        if driving != self.driving { direct?.revoke(id, .geometry) }
         let previous = self.driving
         self.driving = driving
         filter.rules = driving.rejection
@@ -206,10 +212,21 @@ public final class TouchPipeline {
 
     public func handle(_ frame: ContactFrame) {
         guard !hasStopped else { return }
+        // A resting palm or rejected edge by itself has not started an
+        // interaction. Choose the route when a finger first counts.
+        let first = !fingersOnGlass || (direct?.handles(id) == true && lastContactIDs.isSubset(of: filter.refused))
         fingersOnGlass = !frame.contacts.isEmpty
         // Options that waited for the glass to clear apply once this frame, the lift, is done.
         defer { if optionsWaitForClearGlass, !fingersOnGlass, !hasStopped { applyOptions() } }
         lastFrameTime = frame.time
+        if direct?.drain(id, clear: !fingersOnGlass) == true {
+            if !fingersOnGlass {
+                filter = makeFilter()
+                waitingForClear = false
+                silenced = nil
+            }
+            return
+        }
         let contactIDs = Set(frame.contacts.map(\.id))
         lastContactIDs = contactIDs
         if let silenced {
@@ -236,6 +253,24 @@ public final class TouchPipeline {
         }
 
         let live = filter.live(fingers, at: frame.time, surfaceSize: surface)
+        // Direct delivery owns a complete group or none of it. It never borrows
+        // the arbiter, including on lift, rejection and the first failed write.
+        // A focus tap may still be waiting for a second click. Only retire
+        // that wait when the next fresh group actually wins a direct route.
+        let settlingTap = first && engine.isSettlingTap && outputs.arbiter.owner == id
+            && !holdsPointerForSwipe(at: frame.time)
+        if let direct, direct.handles(id),
+           direct.consume(id, display: driving.displayID, time: frame.time, fingers: live,
+                          clear: fingers.isEmpty, first: first,
+                          idle: observer == nil && !ignoringUntilNoneCounts
+                              && (settlingTap || (!engine.needsTicks && outputs.arbiter.owner != id))
+                              && sessionEndDue == nil && !ownsOpenSwipe
+                              && driving.options.fingerLimit != 1 && driving.mapping.content == nil,
+                          rejected: filter.mustCancel, beforeCapture: {
+                              if settlingTap { carryOut(engine.finishSettlingTap(), at: frame.time) }
+                          }) {
+            return
+        }
         if filter.mustCancel { cutShort(at: frame.time, fingersStillCounting: !live.isEmpty) }
         if ignoringUntilNoneCounts {
             if observer != nil {
@@ -310,7 +345,9 @@ public final class TouchPipeline {
 
     public func tick(at time: TimeInterval) {
         guard !hasStopped else { return }
+        if direct?.handles(id) == true { direct?.checkWindow(on: id) }
         if fingersOnGlass, time - lastFrameTime > Self.silenceLimit {
+            direct?.lostLift(on: id)
             ModelLog.model.error("\(self.id.rawValue, privacy: .public): nothing for \(time - self.lastFrameTime, privacy: .public) s with fingers down; the lift was lost, the touch is cancelled")
             cancelInFlight(at: time, because: .silence)
             engine = makeEngine()
@@ -368,6 +405,7 @@ public final class TouchPipeline {
             }
             carryOut(actions, at: time)
         case .stoppedDriving:
+            direct?.revoke(id, .device)
             ModelLog.model.info("\(self.id.rawValue, privacy: .public): stopped driving")
             cancelInFlight(at: time)
             hasStopped = true

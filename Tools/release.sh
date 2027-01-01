@@ -37,6 +37,7 @@ Makes a release of Tactile from the commit checked out here and publishes it as 
 of crissmoldovan/tactile-mac, or of the repository TACTILE_RELEASE_REPO names (below). Run it from
 anywhere: it works on the checkout it is in. The commit must be tagged mac-v<version>, where
 <version> is the project's MARKETING_VERSION, and the working tree must be clean.
+Set TACTILE_DIRECT_PROFILE to the installed Developer ID provisioning profile name.
 Tools/RELEASING.md has the one-time steps and what to do when a step fails.
 
 What it does, in order; any failure stops it, and nothing is published before the last step:
@@ -277,6 +278,40 @@ above_served_build() {  # above_served_build <build> <the site's answer from /ap
     [[ "$served" =~ ^(0|[1-9][0-9]{0,9})$ ]] || return 2
     printf '%s\n' "$served"
     build_is_newer "$1" "$served" || return 1
+}
+
+approval_identity() {  # expected app ID, signed app ID, first keychain access group
+    [[ -n "$1" && "$1" == "$2" && "$1" == "$3" ]]
+}
+
+# A profile may authorize a team wildcard. The signed app must still use
+# exactly its own private group, checked separately by approval_identity.
+approval_scope() {  # expected app ID, profile app ID, profile groups...
+    local expected="$1" group
+    [[ -n "$expected" && "$2" == "$expected" ]] || return 1
+    shift 2
+    for group in "$@"; do
+        if [[ "$group" == "$expected" || "$group" == "${expected%%.*}.*" ]]; then return 0; fi
+    done
+    return 1
+}
+
+# Input is the decoded profile, the actual archive's leaf certificate in
+# standard base64 and the minimum acceptable expiry date (UTC, exclusive).
+approval_profile() {
+    local expires certificate index=0 LC_ALL=C
+    [[ -n "$2" && "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+    expires="$(plutil -extract ExpirationDate raw -expect date -o - - <<< "$1" 2>/dev/null)" || return 1
+    expires="${expires:0:10}"
+    [[ "$expires" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$expires" > "$3" ]] || return 1
+    while certificate="$(plutil -extract "DeveloperCertificates.$index" raw -expect data -o - - <<< "$1" 2>/dev/null)"; do
+        if [[ "$certificate" == "$2" ]]; then
+            printf '%s\n' "$expires"
+            return 0
+        fi
+        index=$((index + 1))
+    done
+    return 1
 }
 
 # Sourced (by install-signing-tests.sh and release-settings-tests.sh), it stops here, having only
@@ -646,6 +681,7 @@ else
 fi
 
 step "Checking the Developer ID identity"
+[[ -n "${TACTILE_DIRECT_PROFILE:-}" ]] || fail "Set TACTILE_DIRECT_PROFILE to the installed Developer ID provisioning profile name for this app. See Tools/RELEASING.md."
 identities="$(security find-identity -v -p codesigning 2> /dev/null)" || identities=""
 if grep -qF "\"$IDENTITY\"" <<< "$identities"; then
     info "In the keychain: $IDENTITY"
@@ -791,7 +827,8 @@ if ! TMPDIR="$work/tmp/" xcodebuild archive \
         -project "$src/Tactile.xcodeproj" -scheme Tactile -configuration Release \
         -destination 'generic/platform=macOS' -archivePath "$archive" -derivedDataPath "$work/DerivedData" \
         CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$signing_identity" DEVELOPMENT_TEAM="$TEAM_ID" \
-        PROVISIONING_PROFILE_SPECIFIER= OTHER_CODE_SIGN_FLAGS=--timestamp \
+        PROVISIONING_PROFILE_SPECIFIER="$TACTILE_DIRECT_PROFILE" CODE_SIGN_ENTITLEMENTS=Tactile/Release.entitlements \
+        OTHER_CODE_SIGN_FLAGS=--timestamp \
         CURRENT_PROJECT_VERSION="$build" > "$logs/xcodebuild-archive.log" 2>&1; then
     errors="$(grep -E 'error:|ARCHIVE FAILED' "$logs/xcodebuild-archive.log" | head -n 20 || true)"
     if [[ -n "$errors" ]]; then printf '\n%s\n' "$errors" >&2; else printf '\n' >&2; tail -n 30 "$logs/xcodebuild-archive.log" >&2; fi
@@ -837,6 +874,26 @@ fi
 info "Entitlements: no get-task-allow, no sandbox"
 app_hash="$(cdhash "$app")"
 [[ -n "$app_hash" ]] || fail "Could not read the app's code directory hash."
+
+[[ -f "$app/Contents/embedded.provisionprofile" ]] || fail "The Developer ID provisioning profile is missing."
+security cms -D -i "$app/Contents/embedded.provisionprofile" -o "$work/tmp/profile.plist" || \
+    fail "Could not decode the embedded Developer ID profile."
+codesign -d --extract-certificates="$work/tmp/leaf-" "$app" 2> /dev/null || \
+    fail "Could not extract the app's public signing certificate."
+leaf="$(/usr/bin/base64 -i "$work/tmp/leaf-0" | tr -d '\r\n')"
+cutoff="$(date -u -v+2y +%F)"
+profile_expiry="$(approval_profile "$(cat "$work/tmp/profile.plist")" "$leaf" "$cutoff")" || \
+    fail "The profile must include this signing certificate and remain valid beyond $cutoff."
+info "Developer ID profile matches the app certificate and expires on $profile_expiry UTC."
+profile_groups=()
+while group="$(plist_value "$work/tmp/profile.plist" "Entitlements:keychain-access-groups:${#profile_groups[@]}")" && [[ -n "$group" ]]; do
+    profile_groups+=("$group")
+done
+approval_scope "$TEAM_ID.$BUNDLE_ID" "$(plist_value "$work/tmp/profile.plist" Entitlements:com.apple.application-identifier)" \
+    "${profile_groups[@]:-}" || fail "The embedded profile must authorize this exact app ID and its private approval group."
+approval_identity "$TEAM_ID.$BUNDLE_ID" "$(plist_value "$entitlements" com.apple.application-identifier)" \
+    "$(plist_value "$entitlements" keychain-access-groups:0)" || fail "The signed app lacks its private approval group."
+[[ -z "$(plist_value "$entitlements" keychain-access-groups:1)" ]] || fail "Unexpected shared keychain group."
 
 step "Checking the app's update settings: update key $key_id, and $UPDATE_SITE"
 # The values the app trusts are in its Info.plist (TactileUpdateKeys, TactileUpdateBaseURL), read here

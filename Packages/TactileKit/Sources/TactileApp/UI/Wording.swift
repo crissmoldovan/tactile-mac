@@ -498,7 +498,7 @@ public enum Wording {
     public static let forgetButton = "Forget This Touchscreen…"
     public static func forgetQuestion(name: String) -> String { "Forget “\(name)”?" }
     public static let forgetMessage =
-        "Tactile forgets its pairing and settings. If it is connected again, it starts as a new touchscreen."
+        "Tactile forgets its pairing, settings and saved app approvals. If it is connected again, it starts as a new touchscreen."
     public static let forgetConfirm = "Forget"
     public static let cancel = "Cancel"
 

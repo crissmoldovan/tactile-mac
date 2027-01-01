@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the two settings release.sh takes from the environment:
+# Tests the release settings, including the private app identity used for approval storage:
 #   - TACTILE_RELEASE_REPO, the GitHub repository a release is published to: owner/name, by default
 #     crissmoldovan/tactile-mac; anything else is refused before anything is built;
 #   - TACTILE_BUILD_OFFSET, a whole number added to git rev-list --count HEAD to make the build
@@ -38,6 +38,28 @@ in_release() {  # in_release <command...>: runs it in a new bash that has source
 # shellcheck disable=SC2016  # expanded by eval in the bash that sourced release.sh
 check "sourcing release.sh runs none of it" \
     in_release eval '[[ -z "${dry_run+set}${notes_file+set}${work+set}" && -z "$(trap -p EXIT)" ]]'
+
+check "approval storage uses the app's own group" in_release approval_identity "TEAM.example.app" "TEAM.example.app" "TEAM.example.app"
+check "missing keychain access refused" not in_release approval_identity "TEAM.example.app" "TEAM.example.app" ""
+check "unrelated group refused" not in_release approval_identity "TEAM.example.app" "TEAM.example.app" "TEAM.other"
+check "another app ID refused" not in_release approval_identity "TEAM.example.app" "TEAM.other" "TEAM.example.app"
+check "signed group must be exact" not in_release approval_identity TEAM.example.app TEAM.example.app 'TEAM.*'
+check "profile permits the app group" in_release approval_scope TEAM.example.app TEAM.example.app TEAM.example.app
+check "profile permits a team wildcard" in_release approval_scope TEAM.example.app TEAM.example.app TEAM.other 'TEAM.*'
+check "profile for a different app refused" not in_release approval_scope TEAM.example.app TEAM.other 'TEAM.*'
+check "profile missing groups refused" not in_release approval_scope TEAM.example.app TEAM.example.app
+check "another team's wildcard refused" not in_release approval_scope TEAM.example.app TEAM.example.app 'OTHER.*'
+check "unrestricted wildcard refused" not in_release approval_scope TEAM.example.app TEAM.example.app '*'
+
+# Only fixture bytes. The release script is sourced, with no identity lookup or signing.
+profile='<plist version="1.0"><dict><key>ExpirationDate</key><date>2041-01-01T00:00:00Z</date>
+<key>DeveloperCertificates</key><array><data>YQ==</data><data>Yg==</data></array></dict></plist>'
+check "profile includes the signed leaf" in_release approval_profile "$profile" Yg== 2040-12-31
+check "profile expires at cutoff" not in_release approval_profile "$profile" Yg== 2041-01-01
+check "profile too short" not in_release approval_profile "$profile" Yg== 2042-01-01
+check "unrelated certificate" not in_release approval_profile "$profile" Yw== 2040-01-01
+check "missing profile" not in_release approval_profile "" Yg== 2040-01-01
+check "missing certificate" not in_release approval_profile "$profile" "" 2040-01-01
 
 # --- TACTILE_RELEASE_REPO -----------------------------------------------------------------------
 

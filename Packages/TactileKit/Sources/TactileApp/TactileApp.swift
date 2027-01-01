@@ -75,7 +75,10 @@ public final class TactileAppDelegate: NSObject, NSApplicationDelegate {
         }
         Self.log.info("Tactile \(version, privacy: .public) starting (pid \(pid, privacy: .public), \(Bundle.main.bundleURL.path, privacy: .public))")
         quitOnSignals()
+        DirectAccess.shared.model = model
+        model.forgetDirectApprovals = { DirectRequests.shared.forgetPanel($0) }
         model.start()
+        DirectRequests.shared.start(DirectAccess.shared)
         hasStartedModel = true
         AppUpdates.shared.start()
     }
@@ -85,6 +88,8 @@ public final class TactileAppDelegate: NSObject, NSApplicationDelegate {
         // other copy's state file.
         guard hasStartedModel else { return }
         Self.log.info("Quitting")
+        DirectRequests.shared.shutdown()
+        DirectAccess.shared.stop()
         model.shutDown()
         outputs?.closeEveryOverlay()
         hasStartedModel = false

@@ -12,6 +12,12 @@ The formats (asset names, `update.json`, the key and the signature) and the chec
 
 The maintainer does these steps in their own terminal. No password or private key goes into a file or into the repository.
 
+**Direct touches.** Install a Developer ID provisioning profile for the explicit Tactile app identifier on the signing Mac. Set `TACTILE_DIRECT_PROFILE` to its name in the release environment. The profile must authorize the application identifier and its own keychain group. Keep the profile outside Git. This is separate from notarization. The release script checks the embedded profile and signed entitlements. Before publication verify that a provisioned build can remember, reconnect after relaunch and forget an approval. An unprovisioned build can still allow a session once.
+
+The archive must contain a profile valid for more than two further years and listing the certificate that actually signed the app. Record its reported UTC expiry in the release record and set a renewal reminder two years ahead of expiry. The maintainer must ship a renewed build before then. [Apple checks the profile at each launch](https://developer.apple.com/help/account/certificates/create-developer-id-certificates), so an expired build can no longer open to run its own updater. Keep a direct download of a current build available.
+
+Whenever the Developer ID Application certificate changes, regenerate and install the profile with the replacement certificate. Keep the team, app identifier and private Keychain access group unchanged. Apple scopes [data protection Keychain access](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) to group membership. An updated Tactile should therefore retain approvals on that Mac. Verify by updating Tactile and reconnecting the same receiving app build on the same touchscreen and display without a prompt. A changed receiver code signature requires fresh approval.
+
 1. **The notarization profile.** Make an app-specific password at [appleid.apple.com](https://appleid.apple.com) (Sign-In and Security, App-Specific Passwords), then run:
 
    ```

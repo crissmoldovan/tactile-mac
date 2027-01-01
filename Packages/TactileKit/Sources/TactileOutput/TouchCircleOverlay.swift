@@ -170,6 +170,24 @@ public final class TouchCircleOverlay {
         circles.removeAll()
     }
 
+    /// Keep ownership of the exact window while WindowServer can still
+    /// list it. Releasing it here would allow the number to be reused.
+    package func hideForDirectInput() -> Int? {
+        guard let window, window.ignoresMouseEvents else { return nil }
+        if ordered {
+            let animation = window.animationBehavior
+            window.animationBehavior = .none
+            window.orderOut(nil)
+            window.animationBehavior = animation
+            ordered = false
+            clear()
+            prediction = CirclePrediction()
+            previousLead = 0
+        }
+        guard !window.isVisible, window.windowNumber > 0 else { return nil }
+        return window.windowNumber
+    }
+
     /// Takes the overlay down: orders its window out and releases it, with every circle on it.
     /// A later `show` opens a new window.
     public func close() {

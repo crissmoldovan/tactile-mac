@@ -52,6 +52,9 @@ struct TouchscreenPane: View {
                     }
                 }
                 BehaviourSection(touchscreen: touchscreen, setUp: snapshot.setUp, perform: perform)
+                if DirectAccess.shared.model != nil {
+                    DirectAccessSection(touchscreen: touchscreen)
+                }
                 GesturesSection(touchscreen: touchscreen, warnings: snapshot.warnings, perform: perform)
                 GestureTesterSection(touchscreen: touchscreen, snapshot: snapshot, perform: perform)
                 AccidentalTouchesSection(touchscreen: touchscreen, perform: perform)
@@ -64,6 +67,13 @@ struct TouchscreenPane: View {
                     Footnote(Wording.behaviourFootnote)
                 }
             } else {
+                if DirectAccess.shared.model != nil,
+                   DirectRequests.shared.hasWindows(on: touchscreen.id) ||
+                   DirectRequests.shared.problemPanel == touchscreen.id ||
+                   DirectRequests.shared.resetOfferedFor == touchscreen.id ||
+                   DirectRequests.shared.approvals.items.contains(where: { $0.panel == touchscreen.id }) {
+                    DirectAccessSection(touchscreen: touchscreen)
+                }
                 Section {
                     LabeledContent(Wording.display) {
                         Text(Wording.rememberedPairing(displayName: touchscreen.pairedDisplayName))

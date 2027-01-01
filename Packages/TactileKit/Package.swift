@@ -5,6 +5,8 @@ let package = Package(
     name: "TactileKit",
     platforms: [.macOS(.v14)],
     products: [
+        .library(name: "DirectSliderDemo", targets: ["DirectSliderDemo"]),
+        .library(name: "TactileDirect", targets: ["TactileDirect"]),
         .library(name: "TactileGestures", targets: ["TactileGestures"]),
         .library(name: "TactileOutput", targets: ["TactileOutput"]),
         .library(name: "TactileReading", targets: ["TactileReading"]),
@@ -15,6 +17,10 @@ let package = Package(
         .library(name: "TactileSupport", targets: ["TactileSupport"]),
     ],
     targets: [
+        .target(name: "DirectSliderDemo", dependencies: ["TactileDirect"]),
+        .target(name: "DirectPeer", linkerSettings: [.linkedLibrary("bsm")]),
+        .target(name: "TactileDirect", dependencies: ["DirectPeer", "TactileUpdates"]),
+        .testTarget(name: "TactileDirectTests", dependencies: ["TactileDirect", "TactileUpdates", "DirectPeer"]),
         .target(name: "TactileGestures"),
         .target(name: "TactileOutput", dependencies: ["TactileGestures"]),
         .target(name: "TactileReading"),
@@ -27,7 +33,7 @@ let package = Package(
         .target(
             name: "TactileApp",
             dependencies: [
-                "TactileGestures", "TactileReading", "TactileScreens", "TactileOutput", "TactileDevices",
+                "TactileDirect", "TactileGestures", "TactileReading", "TactileScreens", "TactileOutput", "TactileDevices",
                 "TactileUpdates", "TactileSupport",
             ]
         ),
@@ -45,7 +51,7 @@ let package = Package(
         .testTarget(
             name: "TactileAppTests",
             dependencies: [
-                "TactileApp", "TactileGestures", "TactileReading", "TactileScreens", "TactileOutput",
+                "DirectSliderDemo", "TactileDirect", "TactileApp", "TactileGestures", "TactileReading", "TactileScreens", "TactileOutput",
                 "TactileDevices", "TactileUpdates", "TactileSupport", "TactileTestSupport",
             ]
         ),
