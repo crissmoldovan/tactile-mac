@@ -112,11 +112,11 @@ Direct touches are off by default. A [compatible app](docs/direct-touches.md) ca
 3. In Direct Sliders, choose **Continue**. Look for **Tactile • Direct touches** over the app on the same display. Check the display and app identity. Choose **Allow Once** for this session or **Allow & Remember** to let that signed build reconnect on this touchscreen. **Don’t Allow** leaves direct input off. Keep the controls in front, clear of other windows, and wait for confirmation.
 4. Touch the controls. Each finger can operate a separate control. Tactile suppresses mouse events, scrolling and gestures for those touches.
 
-When you switch back to the sliders with saved access, wait for **Direct** and start a fresh drag. If the screen is still settling, lift your fingers. **Reconnect** checks saved access without opening another approval window. If access is missing, choose **Set Up Multi-Touch**.
+With **Allow & Remember**, switch windows normally. The sliders keep their values while you use another app. Bringing the sliders back to the front and uncovering them restores direct input automatically. If you tap an inactive slider, the tap brings the window forward. Lift, then drag when **Direct** appears.
 
-Starting a touch outside the controls ends the session. That touch won't click whatever is underneath. If a finger leaves the controls during a drag, the drag ends and the sliders try to reconnect with saved access. Lift all fingers before starting again.
+A fresh tap outside the slider window goes to the desktop as usual. A drag already in progress ends when you switch away or a finger leaves the sliders. Lift all fingers before starting a new drag. Tapping **Stop** in the window ends direct input without clicking the button that replaces it.
 
-Switching away or covering the controls also ends the session. In Tactile’s **Settings**, select your touchscreen and open **Direct touches**. **Stop direct touches** ends the current session. **Forget App** also removes permission to reconnect. After a change to the signed build or display, approve the new pairing.
+In Tactile’s **Settings**, select your touchscreen and open **Direct touches**. **Stop direct touches** turns off automatic return. **Forget App** also removes saved access. After a change to the signed build or display, approve the new pairing.
 
 For manual setup, use **Choose an app…** in the same section and **Allow for one session**. Move Settings clear, then click **Use Manual Grant** in Direct Sliders within one minute. This button uses existing access and never opens an approval window.
 

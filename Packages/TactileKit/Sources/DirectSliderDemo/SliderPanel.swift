@@ -16,6 +16,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var silent = false
     private var requestingApproval = false
     private var recovery = SliderRecovery()
+    private let windowReturn = DirectWindowReturn()
     private(set) var scheduledReturn: DispatchWorkItem?
     // Standby keeps the operator's intent, never a background input channel.
     private enum Connection { case idle, standby, waitingToRetry, running }
@@ -51,6 +52,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
                 ? "Look for Tactile’s approval on this screen. Stay in these two apps."
                 : "Connecting… Lift your fingers."
         case .ready:
+            windowReturn.cancel()
             self.recovery.connected()
             self.requestingApproval = false
             self.silent = false
@@ -66,11 +68,23 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
                 : requestingApproval ? Self.setupHint(reason) : Self.endHint(reason, wasConnected: wasConnected)
             self.requestingApproval = false
             self.silent = false
-            if recovery.consumeRetry() {
+            if recovery.awaitingFocus {
+                // This window remains enabled while its delivery session is
+                // gone. The SDK also handles a foreground event we just missed.
+                scheduledReturn?.cancel()
+                scheduledReturn = nil
+                label.stringValue = reason == .covered ? "Move other windows off the sliders." : Self.endHint(.focus)
+                windowReturn.arm(in: window) { [weak self] in
+                    guard let self, self.connection == .standby, self.recovery.canReturn else { return }
+                    self.scheduleReturn()
+                }
+            } else if recovery.consumeRetry() {
                 label.stringValue = reason == .leftControls
                     ? "A finger left the sliders. Lift your fingers to resume."
                     : "Reconnecting… Choose Stop to cancel."
                 scheduleReturn(retryAfter: recovery.retryDelay)
+            } else {
+                windowReturn.cancel()
             }
         }
     }
@@ -289,6 +303,10 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func windowDidEndLiveResize(_ notification: Notification) { scheduleReturn() }
     public func windowDidMove(_ notification: Notification) { scheduleReturn() }
     public func windowDidDeminiaturize(_ notification: Notification) { scheduleReturn() }
+    public func windowDidEndSheet(_ notification: Notification) { scheduleReturn() }
+    public func windowDidChangeOcclusionState(_ notification: Notification) {
+        if connection == .standby && window.occlusionState.contains(.visible) { scheduleReturn() }
+    }
 
     public func windowDidResignKey(_ notification: Notification) {
         cancelReturn()
@@ -299,6 +317,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func cancelReturn(_ reason: DirectEnd = .focus) {
+        if reason == .stopped { windowReturn.cancel() }
         scheduledReturn?.cancel()
         scheduledReturn = nil
         // Between attempts there is no client channel to emit an end.
@@ -337,6 +356,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func resume() {
+        windowReturn.cancelPendingAttempt()
         silent = true
         do { try client.resumeIfAllowed(in: tracks) }
         catch {
@@ -411,10 +431,14 @@ struct SliderRecovery {
         // Only a previously open session or its own silent retry can recover.
         // Never repeat an approval prompt, a refusal, or an explicit Stop.
         let returning = wasConnected || awaitingFocus || recoveringTimeout || retried
-        awaitingFocus = reason == .focus && returning
+        // A temporary obstruction is a routing change. Keep waiting for
+        // eligibility, but never turn a one-off prompt into a saved grant.
+        awaitingFocus = ((returning || silent) && (reason == .focus || reason == .covered))
+            || (returning && silent && reason == .busy && retried)
+        if awaitingFocus { retry = false }
         let continuing = recoveringTimeout && silent
         recoveringTimeout = false
-        if reason == .timeout, wasConnected || continuing,
+        if reason == .timeout, wasConnected || continuing || (silent && returning),
            timeoutAttempts < 3 {
             // If setup itself keeps timing out, the driver may still be
             // suspended. Leave the last attempt until after two 2 s setup

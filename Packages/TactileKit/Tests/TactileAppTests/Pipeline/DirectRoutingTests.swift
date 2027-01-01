@@ -394,6 +394,47 @@ final class DirectRoutingTests: XCTestCase {
         }
     }
 
+    func testFreshTapOnAnotherWindowPassesThroughButOwnedDragNeverDoes() {
+        let screen = CGRect(x: -1000, y: -50, width: 1000, height: 800)
+        let bounds = screen.insetBy(dx: 200, dy: 120)
+        let surface = DirectSurface(window: 7, display: DeskFixture.hdmi.displayID,
+                                    screen: screen, bounds: bounds,
+                                    region: bounds.insetBy(dx: 50, dy: 40), scale: 2)
+        let window: [String: Any] = [kCGWindowNumber as String: 7, kCGWindowOwnerPID as String: 42,
+                                     kCGWindowBounds as String: bounds.dictionaryRepresentation,
+                                     kCGWindowLayer as String: 0]
+        for alreadyDown in [false, true] {
+            let (p, route, out, capture) = setupRoute { points in
+                WindowEligibility.evaluate(surface, pid: 42, points: points, windows: [window])
+            }
+            if alreadyDown { p.handle(glassFrame(1, (1,0.5,0.5))) }
+            p.handle(glassFrame(1.01, (1,0.05,0.5)))
+            p.handle(glassFrame(1.06))
+            XCTAssertEqual(capture.failures, [.focus])
+            XCTAssertEqual(capture.frames.count, alreadyDown ? 1 : 0)
+            XCTAssertEqual(out.count(.down), alreadyDown ? 0 : 1)
+            XCTAssertEqual(out.count(.up), alreadyDown ? 0 : 1)
+            XCTAssertFalse(route.suppressesLogging(p.id))
+        }
+    }
+
+    func testTemporaryCoverLeavesTheWindowEnabledUntilStopOrRevocation() {
+        _ = NSApplication.shared
+        let panel = SliderPanel()
+        defer { panel.toggle.window?.close() }
+        _ = panel.prepareSliderLayout()
+        panel.handle(.connecting)
+        panel.handle(.ready(DirectSource(touchscreen: UUID(), display: 7)))
+        panel.handle(.ended(.covered))
+        XCTAssertTrue(panel.setupButton.isHidden)
+        XCTAssertEqual(panel.toggle.title, "Stop")
+        XCTAssertFalse(panel.statusText.contains("Reconnect"))
+        panel.toggle.performClick(nil)
+        panel.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        XCTAssertNil(panel.scheduledReturn)
+        XCTAssertEqual(panel.statusText, SliderPanel.endHint(.stopped))
+    }
+
     func testOutsideTouchEndsDirectSessionWithoutClickingTheReplacedButton() {
         let screen = CGRect(x: -1000, y: -50, width: 1000, height: 800)
         let surface = DirectSurface(window: 7, display: DeskFixture.hdmi.displayID,

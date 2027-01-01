@@ -259,9 +259,9 @@ final class DirectAccess {
         link = nil
         app = ""
         if reason == .covered, let coverageHint {
-            message = coverageHint + " Then choose the app again."
+            message = coverageHint
         } else if reason == .busy {
-            message = "The connection didn’t settle in time. Lift any remaining fingers, then choose the app again."
+            message = "Lift any remaining fingers to finish the current gesture."
         } else if reason == .device {
             message = "Check the display, touch settings and Accessibility access before choosing the app again."
         } else {
@@ -350,10 +350,6 @@ enum WindowEligibility {
     static func evaluate(_ surface: DirectSurface, pid: pid_t, points: [CGPoint],
                          windows: [[String: Any]], blocked: (WindowObstruction) -> Void = { _ in }) -> DirectEnd? {
         guard surface.valid, pid > 0 else { return .invalid }
-        for point in points {
-            let local = surface.relative(point)
-            guard (0...1).contains(local.x), (0...1).contains(local.y) else { return .outside }
-        }
         for row in windows {
             if (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue == 0 { continue }
             guard let dict = row[kCGWindowBounds as String] as? NSDictionary,
@@ -365,6 +361,19 @@ enum WindowEligibility {
                 guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                       (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                       rect == surface.bounds else { return .geometry }
+                // A fresh tap on the desktop or a different window must be
+                // free to activate it. A tap inside our own window but off
+                // the tracks can hit Stop, so keep the no-click drain there.
+                // DirectRouter also drains any group it already owns.
+                if points.count == 1, let point = points.first {
+                    let desktop = CGPoint(x: surface.screen.minX + point.x * surface.screen.width,
+                                          y: surface.screen.minY + point.y * surface.screen.height)
+                    if !surface.bounds.contains(desktop) { return .focus }
+                }
+                for point in points {
+                    let local = surface.relative(point)
+                    guard (0...1).contains(local.x), (0...1).contains(local.y) else { return .outside }
+                }
                 return nil
             }
             if rect.intersects(surface.region) {

@@ -9,6 +9,46 @@ import TactileScreens
 /// windows, signed peers, hardware or Keychain entries are involved.
 @MainActor
 final class DirectReturnTests: XCTestCase {
+    func testEnabledWindowReturnsWhenWorkspaceCatchesUpWithoutAnotherFocusEvent() async {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var samples = 0
+        let follow = DirectWindowReturn { _ in
+            samples += 1
+            return samples < 3 ? .settling : .ready
+        }
+        let returned = expectation(description: "One silent return without another key notification")
+        returned.assertForOverFulfill = true
+        follow.arm(in: window) {
+            XCTAssertGreaterThanOrEqual(samples, 3)
+            returned.fulfill()
+        }
+        await fulfillment(of: [returned], timeout: 3)
+        XCTAssertFalse(window.isVisible)
+        follow.cancel()
+    }
+
+    func testForegroundObserverIgnoresBackgroundAndCancelsQueuedReturnOnStop() async {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var active = false
+        let follow = DirectWindowReturn { _ in active ? .ready : .inactive }
+        let unexpected = expectation(description: "No request after Stop")
+        unexpected.isInverted = true
+        follow.arm(in: window) { unexpected.fulfill() }
+        active = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        follow.cancel()
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        await fulfillment(of: [unexpected], timeout: 0.3)
+    }
+
     func testColdProbeKeepsFirstTouchRefusalDistinctFromConnectionLoss() {
         var state = SliderRecovery()
         for reason in [DirectEnd.firstTouch, .rejected] {
@@ -103,7 +143,8 @@ final class DirectReturnTests: XCTestCase {
         state.ended(.focus, silent: true)
         XCTAssertFalse(state.consumeRetry())
         state.ended(.timeout, silent: true)
-        XCTAssertFalse(state.consumeRetry())
+        XCTAssertTrue(state.consumeRetry(), "A silent foreground return can recover without another button press")
+        XCTAssertEqual(state.retryDelay, 0.5)
         state.ended(.stopped, silent: false)
         state.ended(.timeout, silent: true)
         XCTAssertFalse(state.canReturn)
