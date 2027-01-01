@@ -53,7 +53,7 @@ struct DirectAccessSection: View {
             if !saved.isEmpty {
                 Text("Remembered apps").font(.headline)
                 ForEach(saved, id: \.self) { scope in
-                    LabeledContent(scope.description) {
+                    LabeledContent(scope.displayName) {
                         Button("Forget App") { requests.forget(scope) }
                     }
                 }

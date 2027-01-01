@@ -7,7 +7,7 @@ An application may request the individual fingers on **one paired touchscreen** 
 ## Operator contract
 
 1. Place an unobstructed app window entirely within the paired, unmirrored display. Enable multi-finger behaviour in Tactile. Use the touch interface with exclusive access. An unknown, mouse-only or ambiguous source cannot be granted. A newly connected device may need a touch and lift before the input source is known.
-2. Choose **Set Up Multi-Touch** in the app, then **Continue** in Direct Sliders. If approval is needed, Tactile opens **Tactile • Direct touches** over the requesting window on its paired display. Check the signed identifier, team and display before choosing **Allow Once** or **Allow & Remember**. Declining leaves the pointer in use.
+2. Choose **Set Up Multi-Touch** in the app, then **Continue** in Direct Sliders. If approval is needed, Tactile opens **Tactile • Direct touches** over the requesting window on its paired display. Check the app, publisher and display before choosing **Allow Once** or **Allow & Remember**. Declining leaves the pointer in use.
 3. Keep the receiving window in front. Lift all fingers and wait for the ready callback. If setup, the gesture tester or a desktop gesture is using that panel, finish it first.
 4. To return to desktop input, disconnect in the receiving app or use **Stop direct touches**. Either Stop suspends automatic return in Direct Sliders until you choose **Reconnect** or start setup again. Lift all fingers. A finger already on the glass must never acquire a different surface. Under **Settings → touchscreen → Direct touches**, **Forget App** also removes the saved approval.
 

@@ -155,6 +155,43 @@ final class DirectApprovalTests: XCTestCase {
                        panel: TouchscreenID(rawValue: panel), display: display)
     }
 
+    func testApprovalNamesSurviveStorageButNeverGrantAccess() throws {
+        var saved = scope()
+        let label = try XCTUnwrap(DirectAppLabel(name: "Sliders",
+            commonName: "Developer ID Application: Example Studio (ABCDE12345)", team: saved.team))
+        saved.label = label
+        XCTAssertEqual(saved.displayName, "Sliders by Example Studio")
+        var grants = DirectApprovals()
+        grants.apply(.remember, to: saved)
+        grants = try JSONDecoder().decode(DirectApprovals.self, from: JSONEncoder().encode(grants))
+        XCTAssertEqual(grants.items.first?.displayName, saved.displayName)
+        let original = try JSONDecoder().decode(DirectApproval.self, from: JSONEncoder().encode(scope()))
+        XCTAssertNil(original.label)
+        XCTAssertEqual(original.displayName, "Previously approved app")
+        XCTAssertEqual(Set([original, saved]).count, 1)
+        XCTAssertEqual(grants.decision(for: original, interactive: false), .allow)
+        for var other in [scope("org.example.Other"), scope(team: "ABCDE22345"), scope(signature: 2),
+                          scope(panel: "other"), scope(display: "other")] {
+            other.label = label
+            XCTAssertEqual(grants.decision(for: other, interactive: false), .refuse)
+        }
+        var gate = ApprovalPromptGate()
+        gate.denied(saved, at: 1)
+        XCTAssertFalse(gate.mayAsk(original, at: 2))
+        grants.forget(original)
+        XCTAssertTrue(grants.items.isEmpty)
+    }
+
+    func testApprovalLabelRequiresAReadableAppAndMatchingPublisher() {
+        let leaf = "Developer ID Application: Example Studio (ABCDE12345)"
+        for name in ["", "  ", "App\nPublished by someone else", "App\u{202e}"] {
+            XCTAssertNil(DirectAppLabel(name: name, commonName: leaf, team: "ABCDE12345"))
+        }
+        XCTAssertNil(DirectAppLabel(name: "App", commonName: nil, team: "ABCDE12345"))
+        XCTAssertNil(DirectAppLabel(name: "App", commonName: leaf, team: "ABCDE22345"))
+        XCTAssertNil(DirectAppLabel(name: "App", commonName: "Example Studio", team: "ABCDE12345"))
+    }
+
     func testAllowOnceNeverResumesAndRememberIsScoped() throws {
         var grants = DirectApprovals()
         let key = scope()

@@ -182,7 +182,8 @@ final class DirectRequests {
         let mapping = pipeline.driving
         let display = mapping.mapping.display
         let scope = DirectApproval(identifier: channel.identity.identifier, team: channel.identity.team,
-                                   signature: channel.signature, panel: pipeline.id, display: display.uuid)
+                                   signature: channel.signature, panel: pipeline.id, display: display.uuid,
+                                   label: channel.peerLabel)
         pendingScope = scope
         // The Connect tap may still be fading. Check the real window before
         // asking for permission, then repeat the checks during registration.
@@ -221,6 +222,7 @@ final class DirectRequests {
         case .refuse: channel.finish(.rejected)
         case .allow: grant(channel, surface: surface, scope: scope, pipeline: pipeline)
         case .ask:
+            guard let label = scope.label else { channel.finish(.invalid); return }
             guard gate.mayAsk(scope, at: ProcessInfo.processInfo.systemUptime) else {
                 directLog.notice("Approval request paused after dismissal")
                 channel.finish(.rejected)
@@ -254,8 +256,7 @@ final class DirectRequests {
             alert.title = "Tactile • Direct touches"
             alert.isReleasedWhenClosed = false
             let caller = NSRunningApplication(processIdentifier: channel.pid)
-            let prompt = ApprovalView(name: caller?.localizedName ?? scope.identifier,
-                                      display: mapping.mapping.display.name, scope: scope,
+            let prompt = ApprovalView(label: label, display: mapping.mapping.display.name,
                                       canRemember: saved != nil && !scope.display.isEmpty) {
                 [weak self, weak channel, weak pipeline] choice in
                 guard let self, let channel, let pipeline, self.pending === channel,
@@ -367,18 +368,17 @@ private final class ApprovalPanel: NSPanel {
 
 private struct ApprovalView: View {
     @State private var armed = false
-    let name: String
+    let label: DirectAppLabel
     let display: String
-    let scope: DirectApproval
     let canRemember: Bool
     let choose: (DirectApprovals.Choice) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Text("Allow \(name) on \(display)?").font(.title2).bold().lineLimit(2)
-            Text(verbatim: scope.description).font(.callout.monospaced()).textSelection(.enabled)
+            Text("Allow \(label.name) on \(display)?").font(.title2).bold().lineLimit(2)
+            Text("Published by \(label.publisher)").font(.callout)
             Text("This app can receive individual touches while its controls are visible and in front. Switching apps stops delivery.")
-            Text(canRemember ? "Remember access to reconnect next time. You can forget the app in Settings."
+            Text(canRemember ? "Remember this app to use multi-touch next time. You can forget it in Settings."
                              : "Remembering access is unavailable. You can allow this session only.")
                 .foregroundStyle(.secondary)
             HStack {

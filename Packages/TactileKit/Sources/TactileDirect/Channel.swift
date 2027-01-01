@@ -8,12 +8,47 @@ import os
 // Lifecycle stages only. Never log contacts, app identities, paths or audit tokens.
 package let directLog = Logger(subsystem: "TactileDirect", category: "connection")
 
+/// Presentation only. Neither label is an identifier or a permission.
+package struct DirectAppLabel: Codable {
+    package let name: String
+    package let publisher: String
+
+    package init?(name: String?, commonName: String?, team: String) {
+        let prefix = "Developer ID Application: "
+        let suffix = " (\(team))"
+        guard let name, let commonName, commonName.hasPrefix(prefix), commonName.hasSuffix(suffix)
+        else { return nil }
+        let publisher = String(commonName.dropFirst(prefix.count).dropLast(suffix.count))
+        func readable(_ value: String) -> Bool {
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                value.unicodeScalars.allSatisfy {
+                    !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0)
+                }
+        }
+        guard readable(name), readable(publisher) else { return nil }
+        self.name = name
+        self.publisher = publisher
+    }
+
+    fileprivate init?(fields: [String: Any], team: String) {
+        guard let plist = fields[kSecCodeInfoPList as String] as? [String: Any],
+              let certificates = fields[kSecCodeInfoCertificates as String] as? [SecCertificate],
+              let leaf = certificates.first else { return nil }
+        var commonName: CFString?
+        guard SecCertificateCopyCommonName(leaf, &commonName) == errSecSuccess else { return nil }
+        self.init(name: (plist["CFBundleDisplayName"] ?? plist["CFBundleName"]) as? String,
+                  commonName: commonName as String?, team: team)
+    }
+}
+
 /// Untrusted input never supplies a code requirement. Only identifiers extracted
 /// from the selected, validated application are used to build the peer pin.
 package struct AppIdentity {
     package let identifier: String
     package let team: String
     private let requirement: SecRequirement
+
+    package private(set) var label: DirectAppLabel?
 
     private init(identifier: String, team: String) throws {
         guard identifier.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil,
@@ -50,13 +85,14 @@ package struct AppIdentity {
         guard SecStaticCodeCheckValidity(code, strict, requirement) == errSecSuccess else {
             throw DirectEnd.invalid
         }
+        label = DirectAppLabel(fields: details, team: team)
     }
 
     static func tactile() throws -> Self {
         try Self(identifier: "com.crissmoldovan.tactile", team: "75K3LTUM8A")
     }
 
-    func authenticate(_ fd: Int32) throws -> (pid_t, Data, Data) {
+    func authenticate(_ fd: Int32) throws -> (pid_t, Data, Data, DirectAppLabel?) {
         var token = audit_token_t()
         let pid = TDPeer(fd, &token)
         let bytes = withUnsafeBytes(of: token) { Data($0) }
@@ -87,7 +123,7 @@ package struct AppIdentity {
               let hash = fields[kSecCodeInfoUnique as String] as? Data, !hash.isEmpty
         else { throw DirectEnd.invalid }
         directLog.notice("Peer identity accepted")
-        return (pid, bytes, hash)
+        return (pid, bytes, hash, DirectAppLabel(fields: fields, team: team))
     }
 }
 
@@ -315,6 +351,7 @@ package final class DirectChannel {
     package let pid: pid_t
     package let identity: AppIdentity
     package let signature: Data
+    package let peerLabel: DirectAppLabel?
     private let token: Data
     private let fd: Int32
     private let reader: DispatchSourceRead
@@ -345,7 +382,7 @@ package final class DirectChannel {
     fileprivate init(fd: Int32, identity: AppIdentity, setup: Bool) throws {
         self.identity = identity
         heartbeat = DirectHeartbeat(setup: setup, now: ProcessInfo.processInfo.systemUptime)
-        do { (pid, token, signature) = try identity.authenticate(fd) }
+        do { (pid, token, signature, peerLabel) = try identity.authenticate(fd) }
         catch { close(fd); throw error }
         self.fd = fd
         reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)

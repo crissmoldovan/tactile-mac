@@ -102,7 +102,8 @@ final class DirectAccess {
                 self.accept(channel, id: id, pipeline: pipeline)
             }
             beginGrant(for: id)
-            app = identity.identifier + " (" + identity.team + ")"
+            app = identity.label.map { "\($0.name) by \($0.publisher)" }
+                ?? url.deletingPathExtension().lastPathComponent
             directLog.notice("Grant issued, one minute to register")
             message = "Waiting for the app. Move Settings clear of the controls, then connect in the app within one minute."
             let work = DispatchWorkItem { [weak self] in
@@ -124,7 +125,7 @@ final class DirectAccess {
               scope.display == pipeline.driving.mapping.display.uuid else { channel.finish(.invalid); return }
         beginGrant(for: scope.panel)
         approved = scope
-        app = scope.description
+        app = scope.displayName
         message = "Waiting for the approved window to return to the front."
         accept(channel, id: scope.panel, pipeline: pipeline, expected: expected)
         let began = ProcessInfo.processInfo.systemUptime

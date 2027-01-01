@@ -14,7 +14,7 @@ struct ApprovalPromptGate {
 
     mutating func denied(_ scope: DirectApproval, at time: TimeInterval) {
         declinedUntil = declinedUntil.filter { $0.value > time }
-        declinedUntil[scope.description] = time + 60
+        declinedUntil[scope.cooldownKey] = time + 60
     }
 
     mutating func ended(_ scope: DirectApproval, reason: DirectEnd, presented: Bool, at time: TimeInterval) {
@@ -22,7 +22,7 @@ struct ApprovalPromptGate {
     }
 
     func mayAsk(_ scope: DirectApproval, at time: TimeInterval) -> Bool {
-        time >= (declinedUntil[scope.description] ?? 0)
+        time >= (declinedUntil[scope.cooldownKey] ?? 0)
     }
 }
 
@@ -35,7 +35,26 @@ struct DirectApproval: Codable, Hashable {
     let panel: TouchscreenID
     let display: String
 
-    var description: String { identifier + " (" + team + ")" }
+    // Older grants have no label. Names never grant access or affect revocation.
+    var label: DirectAppLabel? = nil
+    fileprivate var cooldownKey: String { identifier + " (" + team + ")" }
+    var displayName: String {
+        guard let label else { return "Previously approved app" }
+        return "\(label.name) by \(label.publisher)"
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.identifier == rhs.identifier && lhs.team == rhs.team &&
+            lhs.signature == rhs.signature && lhs.panel == rhs.panel && lhs.display == rhs.display
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(identifier)
+        hasher.combine(team)
+        hasher.combine(signature)
+        hasher.combine(panel)
+        hasher.combine(display)
+    }
 }
 
 struct DirectApprovals: Codable {
