@@ -5,6 +5,46 @@ import XCTest
 @testable import TactileDirect
 
 final class DirectWireTests: XCTestCase {
+    func testUnavailableWindowSlowsBothEndsAndWakesBetweenTicks() {
+        var client = DirectHeartbeat(setup: false, now: 0)
+        var service = client
+        let foreground = client
+        for i in 0..<50 {
+            let t = Double(i) * 2
+            XCTAssertEqual(service.intervalMS, 100)
+            XCTAssertTrue(service.receiveAvailability(false, sent: t, at: t + 0.01))
+            XCTAssertEqual(client.intervalMS, 100, "Client must wait for the echo")
+            XCTAssertTrue(client.receiveAvailability(false, sent: t + 0.01, at: t + 0.02))
+            for peer in [service, client] {
+                XCTAssertEqual(peer.intervalMS, 1000)
+                XCTAssertEqual(peer.tolerance, 3)
+                XCTAssertFalse(peer.current(at: t + 3.1))
+            }
+            XCTAssertTrue(service.receive(t + 1, at: t + 1.05))
+            XCTAssertTrue(client.receive(t + 1, at: t + 1.06))
+            XCTAssertTrue(service.receiveAvailability(true, sent: t + 1.8, at: t + 1.81))
+            XCTAssertTrue(client.receiveAvailability(true, sent: t + 1.81, at: t + 1.82))
+            for peer in [service, client, foreground] {
+                XCTAssertEqual(peer.intervalMS, 100)
+                XCTAssertEqual(peer.tolerance, 0.3)
+                XCTAssertFalse(peer.current(at: t + 2.13))
+            }
+        }
+    }
+
+    func testDelayedReturnCannotEnableDeliveryOrExtendADeadSession() {
+        var beat = DirectHeartbeat(setup: true, now: 1)
+        XCTAssertFalse(beat.receiveAvailability(false, sent: 1, at: 1))
+        beat.registering()
+        XCTAssertFalse(beat.receiveAvailability(true, sent: 1, at: 1))
+        XCTAssertTrue(beat.receiveAvailability(false, sent: 1, at: 1.01))
+        XCTAssertFalse(beat.receiveAvailability(false, sent: 1.1, at: 1.11))
+        XCTAssertFalse(beat.receiveAvailability(true, sent: 1.2, at: 2))
+        XCTAssertFalse(beat.receiveAvailability(true, sent: 2.1, at: 2))
+        XCTAssertFalse(beat.receiveAvailability(true, sent: 4.1, at: 4.11))
+        XCTAssertTrue(beat.unavailable)
+    }
+
     @MainActor
     func testFinalReasonsRemainVerifiableAfterSenderStopsReading() async throws {
         let directory = FileManager.default.temporaryDirectory

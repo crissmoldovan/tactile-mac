@@ -45,10 +45,10 @@ final class DirectReceiverTests: XCTestCase {
 
     func testAvailabilityAndGroupCancellationRoundTripOnTheSameWire() throws {
         var wire = Wire()
-        let packets = try wire.append(Wire.encode(.availability(false)) +
-            Wire.encode(.interrupted(.covered)) + Wire.encode(.availability(true)))
-        guard packets.count == 3, case .availability(false) = packets[0],
-              case .interrupted(.covered) = packets[1], case .availability(true) = packets[2]
+        let packets = try wire.append(Wire.encode(.availability(false, sent: 1)) +
+            Wire.encode(.interrupted(.covered)) + Wire.encode(.availability(true, sent: 2)))
+        guard packets.count == 3, case .availability(false, 1) = packets[0],
+              case .interrupted(.covered) = packets[1], case .availability(true, 2) = packets[2]
         else { return XCTFail("Missing or reordered delivery boundary") }
     }
 

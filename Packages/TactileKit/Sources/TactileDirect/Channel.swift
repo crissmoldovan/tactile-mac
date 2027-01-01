@@ -98,7 +98,7 @@ package enum DirectMessage: Codable {
     case request(DirectSurface)
     case ready(DirectSource)
     case frame(DirectFrame)
-    case availability(Bool)
+    case availability(Bool, sent: TimeInterval)
     case interrupted(DirectEnd)
     case heartbeat(TimeInterval)
     case end(DirectEnd)
@@ -232,10 +232,11 @@ package final class DirectListener {
 }
 
 /// Opening an approval panel can stall the main thread on first use.
-/// Only the pre-registration exchange has extra time. Neither endpoint
-/// may use that allowance for a session carrying actual contacts.
+/// Setup and unavailable windows have extra time. Neither endpoint
+/// may use those allowances for a session carrying actual contacts.
 struct DirectHeartbeat {
     private(set) var setup: Bool
+    private(set) var unavailable = false
     private var last: TimeInterval
 
     init(setup: Bool, now: TimeInterval) {
@@ -243,7 +244,18 @@ struct DirectHeartbeat {
         last = now
     }
 
-    var tolerance: TimeInterval { setup ? 2 : 0.3 }
+    var intervalMS: Int { unavailable ? 1000 : 100 }
+    var tolerance: TimeInterval { setup ? 2 : (unavailable ? 3 : 0.3) }
+
+    // Both endpoints switch on receipt, never speculatively on send.
+    // A return is itself a fresh pulse, even between background ticks.
+    mutating func receiveAvailability(_ value: Bool, sent: TimeInterval, at now: TimeInterval) -> Bool {
+        guard !setup, unavailable == value, sent <= now, now - sent <= 0.3,
+              current(at: now) else { return false }
+        unavailable = !value
+        last = now
+        return true
+    }
 
     func current(at now: TimeInterval) -> Bool {
         now >= last && now - last <= tolerance
@@ -324,13 +336,22 @@ package final class DirectChannel {
             MainActor.assumeIsolated { socketClose.readerCancelled(fd) }
         }
         reader.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.readAvailable() } }
-        timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
+        scheduleHeartbeat()
         timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.tick() } }
         timer.resume()
         reader.resume()
     }
 
     deinit { reader.cancel(); timer.cancel() }
+
+    private func scheduleHeartbeat() {
+        let interval = DispatchTimeInterval.milliseconds(heartbeat.intervalMS)
+        timer.schedule(deadline: .now() + interval, repeating: interval)
+    }
+
+    package func sendAvailability(_ value: Bool) -> Bool {
+        send(.availability(value, sent: ProcessInfo.processInfo.systemUptime))
+    }
 
     private func samePeer() -> Bool {
         var current = audit_token_t()
@@ -374,6 +395,18 @@ package final class DirectChannel {
                 if case .request = message { heartbeat.registering() }
                 guard heartbeat.current(at: now) else { timedOut("read", at: now); break }
                 switch message {
+                case let .availability(value, sent):
+                    guard heartbeat.receiveAvailability(value, sent: sent, at: now) else {
+                        if now - sent > 0.3 {
+                            timedOut("availability timestamp", at: now, age: now - sent)
+                        } else { finish(.invalid) }
+                        return
+                    }
+                    scheduleHeartbeat()
+                    onMessage?(message)
+                case .frame where heartbeat.unavailable:
+                    finish(.invalid)
+                    return
                 case let .heartbeat(time):
                     guard heartbeat.receive(time, at: now) else {
                         timedOut("heartbeat timestamp", at: now, age: now - time)

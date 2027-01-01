@@ -387,7 +387,7 @@ public final class DirectClient {
 
     private func setAvailable(_ value: Bool) {
         guard let channel, receiver != nil, availability.change(to: value) else { return }
-        guard channel.send(.availability(value)) else { channel.finish(.transport); return }
+        guard channel.sendAvailability(value) else { channel.finish(.transport); return }
         if !value { cancelCaptures(.focus) }
     }
 
@@ -412,7 +412,7 @@ public final class DirectClient {
             guard self.channel === channel else { return }
             directLog.notice("Client session open")
             status(.ready(source))
-        case .availability(let value) where receiver != nil:
+        case .availability(let value, _) where receiver != nil:
             guard availability.confirm(value) else { channel.finish(.invalid); return }
         case .interrupted(let reason) where receiver != nil:
             guard reason == .focus || reason == .covered || reason == .leftControls else {

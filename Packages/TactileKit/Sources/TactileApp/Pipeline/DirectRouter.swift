@@ -3,6 +3,7 @@ import Foundation
 import TactileDirect
 import TactileGestures
 import TactileScreens
+import os
 
 /// A window registration can outlive many foreground turns. A contact group
 /// has exactly one route, chosen on its first accepted report, until lift.
@@ -150,7 +151,11 @@ final class DirectRouter {
                 }
                 // Refuse ambiguous ownership, even if the foreground changes
                 // between checks of two windows.
-                guard winner == nil else { draining.insert(id); return true }
+                guard winner == nil else {
+                    directLog.notice("Multiple eligible windows. Ignoring this group until lift.")
+                    draining.insert(id)
+                    return true
+                }
                 winner = candidate
             }
             guard let winner else { return false }

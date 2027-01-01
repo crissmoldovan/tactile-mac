@@ -321,6 +321,8 @@ final class DirectRequests {
         channel.onEnd = nil
         channel.onTick = nil
         clear()
+        // This number only deduplicates entries. WindowEligibility checks
+        // the actual window owner against the authenticated PID on delivery.
         guard registrations[surface.window] == nil else { channel.finish(.busy); return }
         let entry = DirectAccess()
         entry.model = access.model

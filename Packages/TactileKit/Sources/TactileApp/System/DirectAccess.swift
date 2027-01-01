@@ -225,12 +225,12 @@ final class DirectAccess {
            interrupt: { [weak channel] reason in channel?.send(.interrupted(reason)) == true })
         guard self.link === channel else { return }
         channel.onMessage = { [weak router, weak channel] message in
-            guard let channel, let router, case .availability(let available) = message else {
+            guard let channel, let router, case .availability(let available, _) = message else {
                 channel?.finish(.invalid)
                 return
             }
             router.setAvailable(source.session, available)
-            if !channel.send(.availability(available)) { channel.finish(.transport) }
+            if !channel.sendAvailability(available) { channel.finish(.transport) }
         }
         channel.onTick = { [weak model, weak pipeline, weak channel] in
             guard let model, let pipeline, model.directPipeline(for: id) === pipeline,
