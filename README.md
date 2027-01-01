@@ -114,7 +114,9 @@ Direct touches are off by default. A [compatible app](docs/direct-touches.md) ca
 
 With **Allow & Remember**, switch windows normally. The sliders keep their values while you use another app. Bringing the sliders back to the front and uncovering them restores direct input automatically. If you tap an inactive slider, the tap brings the window forward. Lift, then drag when **Direct** appears.
 
-A fresh tap outside the slider window goes to the desktop as usual. A drag already in progress ends when you switch away or a finger leaves the sliders. Lift all fingers before starting a new drag. Tapping **Stop** in the window ends direct input without clicking the button that replaces it.
+Approved windows stay registered when you switch apps. Only the front window can receive direct touches. Switching away ends the drag. Switch back and start a fresh drag, or tap a visible slider once to bring its window forward, lift, then drag. That first tap leaves the value unchanged.
+
+A fresh tap or gesture outside the sliders goes to macOS as usual. If a finger leaves the sliders during a drag, lift all fingers before starting another. Tap **Stop** to end direct input.
 
 In Tactile’s **Settings**, select your touchscreen and open **Direct touches**. **Stop direct touches** turns off automatic return. **Forget App** also removes saved access. After a change to the signed build or display, approve the new pairing.
 

@@ -79,12 +79,22 @@ package struct DirectReceiver {
 
     package init(source: DirectSource) { self.source = source }
 
-    package mutating func receive(_ frame: DirectFrame, now: TimeInterval) throws -> DirectBatch {
+    package mutating func receive(_ frame: DirectFrame, now: TimeInterval, deliver: Bool = true) throws -> DirectBatch {
         guard !ended, frame.source == source, sequence < .max, frame.number == sequence + 1,
               frame.time.isFinite, frame.time >= lastTime, frame.time <= now else { throw DirectEnd.invalid }
         guard now - frame.time <= 0.1 else { throw DirectEnd.timeout }
         let ids = Set(frame.points.map(\.id))
         guard ids.count == frame.points.count else { throw DirectEnd.invalid }
+        // Between a local resignation and the service acknowledgment we
+        // can still read several moves for the just-cancelled lifetime.
+        // Consume their sequence numbers without recreating any capture.
+        if !deliver {
+            guard active.isEmpty else { throw DirectEnd.invalid }
+            highWater = max(highWater, ids.max() ?? 0)
+            lastTime = frame.time
+            sequence = frame.number
+            return DirectBatch(source: source, time: frame.time, events: [])
+        }
         let previous = Set(active.map(\.id))
         var changes = active.filter { !ids.contains($0.id) }.map { DirectEvent(point: $0, phase: .lift) }
         var maximum = highWater
@@ -106,8 +116,38 @@ package struct DirectReceiver {
 
     package mutating func cancel(_ reason: DirectEnd, now: TimeInterval) -> DirectBatch {
         ended = true
+        return interrupt(reason, now: now)
+    }
+
+    /// Keep sequence and identity high-water marks across foreground turns.
+    package mutating func interrupt(_ reason: DirectEnd, now: TimeInterval) -> DirectBatch {
         defer { active.removeAll() }
         return DirectBatch(source: source, time: now,
                            events: active.map { DirectEvent(point: $0, phase: .cancel(reason)) })
+    }
+}
+
+
+/// Acknowledgments share the frame stream. Up to the last echo, old frames
+/// may still be in flight. They must advance the sequence but never reach UI.
+struct DirectAvailability {
+    private(set) var available = true
+    private var confirmed = true
+    private var outstanding = 0
+
+    var canDeliver: Bool { available && outstanding == 0 }
+
+    mutating func change(to value: Bool) -> Bool {
+        guard available != value else { return false }
+        available = value
+        outstanding += 1
+        return true
+    }
+
+    mutating func confirm(_ value: Bool) -> Bool {
+        guard outstanding > 0, value != confirmed else { return false }
+        confirmed = value
+        outstanding -= 1
+        return true
     }
 }

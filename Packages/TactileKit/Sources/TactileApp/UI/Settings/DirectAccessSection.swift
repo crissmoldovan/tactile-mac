@@ -11,6 +11,9 @@ struct DirectAccessSection: View {
         Section("Direct touches") {
             if !touchscreen.isConnected {
                 Text("This touchscreen is disconnected. You can still remove saved approvals.")
+            } else if requests.registrations.values.contains(where: { $0.selected == touchscreen.id }) {
+                Text("Multi-touch is on for approved apps when their controls are in front.")
+                Button("Stop direct touches") { requests.stopWindows(on: touchscreen.id) }
             } else if access.selected == touchscreen.id {
                 LabeledContent("Allowed app", value: access.app)
                 Text(access.message)
@@ -19,6 +22,7 @@ struct DirectAccessSection: View {
                 Text("Another touchscreen has a direct session. Stop it there first.")
             } else {
                 Button("Choose an app…") { access.choose(touchscreen.id) }
+                    .disabled(!requests.registrations.isEmpty)
                     .disabled(touchscreen.mode != .driving || !touchscreen.behaviour.multiFingerAvailable)
                 if !access.message.isEmpty {
                     Text(access.message).foregroundStyle(.secondary)

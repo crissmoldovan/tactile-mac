@@ -35,7 +35,8 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
         guard let self else { return }
         self.tracks.bank.apply(batch) { self.client.position(inView: $0) }
         self.tracks.needsDisplay = true
-        self.label.stringValue = "Direct • \(self.tracks.bank.owners.count) captured"
+        self.label.stringValue = self.tracks.bank.owners.isEmpty ? "Direct • Drag two or more tracks"
+            : "Direct • \(self.tracks.bank.owners.count) captured"
     }, onStatus: { [weak self] status in self?.handle(status) })
 
     func handle(_ status: DirectStatus) {
@@ -107,14 +108,15 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     func prepareSliderLayout() -> NSView {
         tracks.onPress = { [weak self] in
-            guard let self, self.connection == .standby, self.window.attachedSheet == nil else { return }
+            guard let self, self.connection == .standby || self.recovery.wasConnected,
+                  self.window.attachedSheet == nil else { return }
             // Only a local press may request activation. Never turn it
             // into a slider change or a new request for permission.
-            if self.window.isVisible {
+            if self.window.isVisible && (!self.window.isKeyWindow || !NSApp.isActive) {
                 NSApp.activate()
                 self.window.makeKeyAndOrderFront(nil)
             }
-            self.scheduleReturn()
+            if self.connection == .standby { self.scheduleReturn() }
         }
         window.title = "Independent sliders"
         window.isReleasedWhenClosed = false
@@ -449,7 +451,7 @@ struct SliderRecovery {
             recoveringTimeout = true
             retry = true
         }
-        canReturn = reason != .stopped
+        canReturn = reason != .stopped && reason != .outside
         switch reason {
         case .focus, .rejected, .firstTouch: offersReconnect = false
         case .invalid: offersReconnect = wasConnected

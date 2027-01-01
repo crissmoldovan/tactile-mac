@@ -133,6 +133,28 @@ final class DirectEligibilityTests: XCTestCase {
         XCTAssertEqual(reports.last?.pid, 43)
     }
 
+    func testWindowOnTopOwnsHeaderTapAndTwoOutsideFingersGoToDesktop() {
+        let screen = CGRect(x: -1000, y: -50, width: 1000, height: 800)
+        let bounds = screen.insetBy(dx: 120, dy: 80)
+        let surface = DirectSurface(window: 7, display: 2, screen: screen, bounds: bounds,
+                                    region: bounds.insetBy(dx: 40, dy: 80), scale: 2)
+        func row(_ number: Int, _ pid: Int, _ rect: CGRect) -> [String: Any] {
+            [kCGWindowNumber as String: number, kCGWindowOwnerPID as String: pid,
+             kCGWindowLayer as String: 0, kCGWindowBounds as String: rect.dictionaryRepresentation]
+        }
+        let target = row(7, 42, bounds)
+        let note = row(8, 24, CGRect(x: -600, y: 35, width: 250, height: 60))
+        let header = CGPoint(x: 0.5, y: 0.15)
+        XCTAssertEqual(WindowEligibility.evaluate(surface, pid: 42, points: [header],
+                                                   windows: [note, target]), .covered)
+        XCTAssertEqual(WindowEligibility.evaluate(surface, pid: 42, points: [header],
+                                                   windows: [target, note]), .outside)
+        XCTAssertEqual(WindowEligibility.evaluate(surface, pid: 42,
+            points: [CGPoint(x: 0.02, y: 0.3), CGPoint(x: 0.07, y: 0.4)], windows: [target]), .focus)
+        XCTAssertNil(WindowEligibility.evaluate(surface, pid: 42, points: [CGPoint(x: 0.5, y: 0.5)],
+                                                 windows: [note, target]))
+    }
+
     func testNegativeOriginAndOverlaysIncludingSameProcess() {
         let rect = CGRect(x: -1000, y: -50, width: 1000, height: 800)
         let s = DirectSurface(window: 7, display: 2, screen: rect, bounds: rect,

@@ -38,7 +38,8 @@ final class DirectAccess {
     private(set) var message = ""
     @ObservationIgnored private var listener: DirectListener?
     @ObservationIgnored private var link: DirectChannel?
-    @ObservationIgnored private var observation: NSObjectProtocol?
+    @ObservationIgnored private var registration: UUID?
+    @ObservationIgnored var onStop: (() -> Void)?
     @ObservationIgnored private var expiry: DispatchWorkItem?
 
     @ObservationIgnored private var requestBegan: TimeInterval?
@@ -142,8 +143,8 @@ final class DirectAccess {
         channel.onMessage = { [weak self, weak channel, weak pipeline] packet in
             let start = ProcessInfo.processInfo.systemUptime
             self?.requestBegan = start
-            guard let self, let channel, let pipeline, let model = self.model,
-                  case .request(let surface) = packet, model.direct.target == nil,
+            guard let self, let channel, let pipeline,
+                  case .request(let surface) = packet,
                   surface.valid, expected == nil || surface == expected, surface.screen == mapping.displayFrame,
                   surface.display == mapping.displayID else {
                 channel?.finish(.invalid)
@@ -152,17 +153,9 @@ final class DirectAccess {
             // One authenticated request, including while its tap settles.
             channel.onMessage = { [weak channel] _ in channel?.finish(.invalid) }
             let pid = channel.pid
-            self.observation = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-            ) { [weak channel] note in
-                let current = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                if current?.processIdentifier != pid {
-                    MainActor.assumeIsolated { channel?.finish(.focus) }
-                }
-            }
             channel.onTick = { [weak self, weak channel, weak pipeline] in
                 guard let self, let channel, self.link === channel, let pipeline,
-                      let model = self.model, model.direct.target == nil,
+                      let model = self.model,
                       model.directPipeline(for: id) === pipeline, pipeline.driving == mapping,
                       AXIsProcessTrusted() else {
                     channel?.finish(.device)
@@ -189,6 +182,9 @@ final class DirectAccess {
         let check: ([CGPoint]) -> DirectEnd? = { [weak self, weak model, weak pipeline] points in
             guard let self, let model, let pipeline, model.directPipeline(for: id) === pipeline,
                   pipeline.driving == mapping, AXIsProcessTrusted() else { return .device }
+            if !points.isEmpty, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                if let number = model.clearDirectOverlay(on: surface.display) { self.overlayNumber = number }
+            }
             return WindowEligibility.live(surface, pid: pid, points: points) { block in
                 if self.obstruction != block {
                     self.obstruction = block
@@ -214,7 +210,9 @@ final class DirectAccess {
             overlayNumber = nil
         }
         let source = DirectSource(touchscreen: UUID(), display: surface.display)
-        model.direct.register(id, source: source, check: check, send: { [weak channel] frame in
+        let router = model.direct
+        registration = source.session
+        router.register(id, source: source, check: check, send: { [weak channel] frame in
             guard let channel else { return false }
             let age = ProcessInfo.processInfo.systemUptime - frame.time
             guard (0...0.1).contains(age) else {
@@ -223,9 +221,25 @@ final class DirectAccess {
                 return false
             }
             return channel.send(.frame(frame))
-        }, end: { [weak channel] reason in channel?.finish(reason) })
+        }, end: { [weak channel] reason in channel?.finish(reason) },
+           interrupt: { [weak channel] reason in channel?.send(.interrupted(reason)) == true })
         guard self.link === channel else { return }
-        channel.onTick = { [weak model] in model?.direct.checkWindow() }
+        channel.onMessage = { [weak router, weak channel] message in
+            guard let channel, let router, case .availability(let available) = message else {
+                channel?.finish(.invalid)
+                return
+            }
+            router.setAvailable(source.session, available)
+            if !channel.send(.availability(available)) { channel.finish(.transport) }
+        }
+        channel.onTick = { [weak model, weak pipeline, weak channel] in
+            guard let model, let pipeline, model.directPipeline(for: id) === pipeline,
+                  pipeline.driving == mapping, AXIsProcessTrusted() else {
+                channel?.finish(.device)
+                return
+            }
+            model.direct.checkWindow(registration: source.session)
+        }
         guard channel.send(.ready(source)) else { channel.finish(.transport); return }
         self.expiry?.cancel()
         self.expiry = nil
@@ -236,7 +250,7 @@ final class DirectAccess {
     }
 
     func stop(_ reason: DirectEnd = .stopped) {
-        guard let id = selected else { return }
+        guard selected != nil else { return }
         selected = nil
         approved = nil
         if let grantActivity {
@@ -250,11 +264,10 @@ final class DirectAccess {
         }
         expiry?.cancel()
         expiry = nil
-        if let observation { NSWorkspace.shared.notificationCenter.removeObserver(observation) }
-        observation = nil
         listener?.stop(reason: reason)
         listener = nil
-        model?.direct.revoke(id, reason)
+        if let registration { model?.direct.unregister(registration, reason) }
+        registration = nil
         link?.finish(reason)
         link = nil
         app = ""
@@ -270,6 +283,8 @@ final class DirectAccess {
         obstruction = nil
         coverageHint = nil
         overlayNumber = nil
+        onStop?()
+        onStop = nil
     }
 
     static func endHint(_ reason: DirectEnd) -> String {
@@ -350,6 +365,10 @@ enum WindowEligibility {
     static func evaluate(_ surface: DirectSurface, pid: pid_t, points: [CGPoint],
                          windows: [[String: Any]], blocked: (WindowObstruction) -> Void = { _ in }) -> DirectEnd? {
         guard surface.valid, pid > 0 else { return .invalid }
+        let desktop = points.map { point in
+            CGPoint(x: surface.screen.minX + point.x * surface.screen.width,
+                    y: surface.screen.minY + point.y * surface.screen.height)
+        }
         for row in windows {
             if (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue == 0 { continue }
             guard let dict = row[kCGWindowBounds as String] as? NSDictionary,
@@ -361,22 +380,15 @@ enum WindowEligibility {
                 guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
                       (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                       rect == surface.bounds else { return .geometry }
-                // A fresh tap on the desktop or a different window must be
-                // free to activate it. A tap inside our own window but off
-                // the tracks can hit Stop, so keep the no-click drain there.
-                // DirectRouter also drains any group it already owns.
-                if points.count == 1, let point = points.first {
-                    let desktop = CGPoint(x: surface.screen.minX + point.x * surface.screen.width,
-                                          y: surface.screen.minY + point.y * surface.screen.height)
-                    if !surface.bounds.contains(desktop) { return .focus }
-                }
+                // An owned drag is always drained. Fresh desktop touches stay with macOS.
+                if !desktop.isEmpty && desktop.allSatisfy({ !surface.bounds.contains($0) }) { return .focus }
                 for point in points {
                     let local = surface.relative(point)
                     guard (0...1).contains(local.x), (0...1).contains(local.y) else { return .outside }
                 }
                 return nil
             }
-            if rect.intersects(surface.region) {
+            if rect.intersects(surface.region) || desktop.contains(where: { rect.contains($0) }) {
                 blocked(WindowObstruction(row: row, bounds: rect))
                 return .covered
             }

@@ -18,6 +18,40 @@ final class DirectReceiverTests: XCTestCase {
         XCTAssertThrowsError(try receiver.receive(frame(3, [3]), now: 1))
     }
 
+    func testFastSwitchDiscardsQueuedMovesUntilTheLastWindowEcho() throws {
+        var gate = DirectAvailability()
+        var receiver = DirectReceiver(source: source)
+        XCTAssertTrue(gate.canDeliver)
+        XCTAssertEqual(try receiver.receive(frame(1, [1]), now: 1).events.map(\.phase), [.down])
+        XCTAssertTrue(gate.change(to: false))
+        XCTAssertFalse(gate.change(to: false))
+        XCTAssertEqual(receiver.interrupt(.focus, now: 1).events.map(\.phase), [.cancel(.focus)])
+        XCTAssertTrue(receiver.interrupt(.focus, now: 1).events.isEmpty)
+        XCTAssertTrue(gate.change(to: true))
+        XCTAssertTrue(gate.change(to: false))
+        XCTAssertTrue(gate.change(to: true))
+        XCTAssertFalse(gate.confirm(true))
+        for (index, echo) in [false, true, false, true].enumerated() {
+            XCTAssertFalse(gate.canDeliver)
+            let stale = try receiver.receive(frame(UInt64(index + 2), [1]), now: 1, deliver: gate.canDeliver)
+            XCTAssertTrue(stale.events.isEmpty)
+            XCTAssertTrue(gate.confirm(echo))
+        }
+        XCTAssertTrue(gate.canDeliver)
+        XCTAssertFalse(gate.confirm(false))
+        XCTAssertThrowsError(try receiver.receive(frame(6, [1]), now: 1))
+        XCTAssertEqual(try receiver.receive(frame(6, [2]), now: 1).events.map(\.phase), [.down])
+    }
+
+    func testAvailabilityAndGroupCancellationRoundTripOnTheSameWire() throws {
+        var wire = Wire()
+        let packets = try wire.append(Wire.encode(.availability(false)) +
+            Wire.encode(.interrupted(.covered)) + Wire.encode(.availability(true)))
+        guard packets.count == 3, case .availability(false) = packets[0],
+              case .interrupted(.covered) = packets[1], case .availability(true) = packets[2]
+        else { return XCTFail("Missing or reordered delivery boundary") }
+    }
+
     func testRejectsGapStaleDuplicateAndRetiredContacts() throws {
         var receiver = DirectReceiver(source: source)
         _ = try receiver.receive(frame(1, [1,2]), now: 1)

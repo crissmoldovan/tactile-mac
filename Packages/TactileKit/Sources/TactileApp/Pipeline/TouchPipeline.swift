@@ -214,7 +214,7 @@ public final class TouchPipeline {
         guard !hasStopped else { return }
         // A resting palm or rejected edge by itself has not started an
         // interaction. Choose the route when a finger first counts.
-        let first = !fingersOnGlass || (direct?.target == id && lastContactIDs.isSubset(of: filter.refused))
+        let first = !fingersOnGlass || (direct?.handles(id) == true && lastContactIDs.isSubset(of: filter.refused))
         fingersOnGlass = !frame.contacts.isEmpty
         // Options that waited for the glass to clear apply once this frame, the lift, is done.
         defer { if optionsWaitForClearGlass, !fingersOnGlass, !hasStopped { applyOptions() } }
@@ -255,7 +255,7 @@ public final class TouchPipeline {
         let live = filter.live(fingers, at: frame.time, surfaceSize: surface)
         // Direct delivery owns a complete group or none of it. It never borrows
         // the arbiter, including on lift, rejection and the first failed write.
-        if let direct, direct.target == id,
+        if let direct, direct.handles(id),
            direct.consume(id, display: driving.displayID, time: frame.time, fingers: live,
                           clear: fingers.isEmpty, first: first,
                           idle: observer == nil && !ignoringUntilNoneCounts && !engine.needsTicks
@@ -338,9 +338,9 @@ public final class TouchPipeline {
 
     public func tick(at time: TimeInterval) {
         guard !hasStopped else { return }
-        if direct?.target == id { direct?.checkWindow() }
+        if direct?.handles(id) == true { direct?.checkWindow(on: id) }
         if fingersOnGlass, time - lastFrameTime > Self.silenceLimit {
-            direct?.revoke(id, .timeout)
+            direct?.lostLift(on: id)
             ModelLog.model.error("\(self.id.rawValue, privacy: .public): nothing for \(time - self.lastFrameTime, privacy: .public) s with fingers down; the lift was lost, the touch is cancelled")
             cancelInFlight(at: time, because: .silence)
             engine = makeEngine()

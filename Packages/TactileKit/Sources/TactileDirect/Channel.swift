@@ -98,6 +98,8 @@ package enum DirectMessage: Codable {
     case request(DirectSurface)
     case ready(DirectSource)
     case frame(DirectFrame)
+    case availability(Bool)
+    case interrupted(DirectEnd)
     case heartbeat(TimeInterval)
     case end(DirectEnd)
 }

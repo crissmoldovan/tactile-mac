@@ -41,7 +41,7 @@ public final class DirectWindowReturn {
         watch(.default, NSApplication.didBecomeActiveNotification, nil)
         watch(.default, NSApplication.didResignActiveNotification, nil)
         watch(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification, nil)
-        schedule()
+        if misses < 4 { schedule() }
     }
 
     /// Call on ready, explicit Stop, replacement of the view or withdrawal
@@ -81,10 +81,12 @@ public final class DirectWindowReturn {
         task?.cancel()
         task = nil
         guard let window, readiness(window) != .inactive else { return }
-        let delay = [100, 500, 1500, 4000][misses]
+        let delay = [100, 500, 1500, 4000][min(misses, 3)]
         task = Task { @MainActor [weak self] in
             var interval = delay
-            while !Task.isCancelled {
+            // A cold registration never probes indefinitely. After this
+            // bounded local check, only an actual window event wakes it.
+            for _ in 0..<20 {
                 do { try await Task.sleep(for: .milliseconds(interval)) } catch { return }
                 guard let self, !Task.isCancelled, let window = self.window else { return }
                 // A late workspace update may have no further key notification.
@@ -103,7 +105,7 @@ public final class DirectWindowReturn {
     private func fire() {
         let callback = action
         cancelPendingAttempt()
-        misses = min(misses + 1, 3)
+        misses = min(misses + 1, 4)
         callback?()
     }
 }

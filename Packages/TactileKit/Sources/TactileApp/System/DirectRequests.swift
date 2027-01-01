@@ -31,7 +31,18 @@ final class DirectRequests {
     private(set) var problem = ""
     private(set) var problemPanel: TouchscreenID?
     private(set) var resetOfferedFor: TouchscreenID?
+    // Each authenticated window owns its channel independently of the
+    // foreground selection. No client-supplied identifier grants access.
+    private(set) var registrations: [UInt32: DirectAccess] = [:]
     private var listener: DirectListener?
+
+    func stopWindows(on id: TouchscreenID) {
+        for entry in Array(registrations.values) where entry.selected == id { entry.stop() }
+    }
+
+    private func stopAllWindows() {
+        for entry in Array(registrations.values) { entry.stop() }
+    }
     var automaticSetupAvailable: Bool { listener != nil }
     @ObservationIgnored private var pending: DirectChannel?
     @ObservationIgnored private var pendingScope: DirectApproval?
@@ -49,13 +60,14 @@ final class DirectRequests {
     }
 
     func shutdown() {
+        stopAllWindows()
         listener?.stop()
         listener = nil
         pending?.finish(.stopped)
     }
 
     func forget(_ scope: DirectApproval) {
-        if access?.approved == scope { access?.stop() }
+        for entry in Array(registrations.values) where entry.approved == scope { entry.stop() }
         if pendingScope == scope { pending?.finish(.stopped) }
         do {
             var current = try store.read()
@@ -85,7 +97,7 @@ final class DirectRequests {
                 problem = "Approvals are readable again. Nothing was removed. Try forgetting this touchscreen again."
             } catch is DecodingError {
                 try store.write(DirectApprovals())
-                if access?.approved != nil { access?.stop() }
+                stopAllWindows()
                 pending?.finish(.stopped)
                 refresh(DirectApprovals())
                 problem = "App approvals were reset. You can now forget this touchscreen."
@@ -100,6 +112,7 @@ final class DirectRequests {
     /// Delete approvals before removing the settings entry that lets someone
     /// revoke them. A failed write must leave that entry reachable for retry.
     func forgetPanel(_ id: TouchscreenID) -> Bool {
+        stopWindows(on: id)
         if access?.selected == id { access?.stop() }
         if pendingScope?.panel == id { pending?.finish(.stopped) }
         do {
@@ -308,7 +321,16 @@ final class DirectRequests {
         channel.onEnd = nil
         channel.onTick = nil
         clear()
-        access.approve(channel, scope: scope, pipeline: pipeline, expected: surface)
+        guard registrations[surface.window] == nil else { channel.finish(.busy); return }
+        let entry = DirectAccess()
+        entry.model = access.model
+        entry.onStop = { [weak self, weak entry] in
+            guard let self, self.registrations[surface.window] === entry else { return }
+            self.registrations.removeValue(forKey: surface.window)
+        }
+        registrations[surface.window] = entry
+        entry.approve(channel, scope: scope, pipeline: pipeline, expected: surface)
+        if entry.selected == nil { entry.onStop?() }
     }
 
     private func clear() {

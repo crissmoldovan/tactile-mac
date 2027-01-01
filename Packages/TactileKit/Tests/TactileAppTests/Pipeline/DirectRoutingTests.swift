@@ -298,6 +298,124 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertTrue(out.record.warps.isEmpty)
     }
 
+    func testTwoRegisteredWindowsAlternateFiftyTimesWithoutEndingEitherConnection() throws {
+        let (p, router, out, _) = setupRoute()
+        router.revoke(.stopped)
+        let sources = (0..<2).map { _ in DirectSource(touchscreen: UUID(), display: p.driving.displayID) }
+        var front = 0
+        let receivers = [Capture(), Capture()]
+        var cancellations = [0, 0]
+        for index in 0..<2 {
+            let capture = receivers[index]
+            router.register(p.id, source: sources[index], check: { _ in front == index ? nil : .focus },
+                            send: { capture.frames.append($0); return true },
+                            end: { capture.failures.append($0) },
+                            interrupt: { _ in cancellations[index] += 1; return true })
+        }
+        for cycle in 0..<50 {
+            let t = 1 + Double(cycle) * 0.1
+            let old = front
+            p.handle(glassFrame(t, (1,0.2,0.2), (2,0.8,0.8)))
+            front = 1 - old
+            if cycle.isMultiple(of: 2) { router.setAvailable(sources[old].session, false) }
+            else { router.checkWindow() }
+            router.setAvailable(sources[front].session, true)
+            p.handle(glassFrame(t + 0.01, (1,0.5,0.4), (3,0.7,0.7)))
+            p.handle(glassFrame(t + 0.02))
+            XCTAssertEqual(receivers[0].frames.count + receivers[1].frames.count, cycle + 1)
+            XCTAssertEqual(receivers[old].frames.last?.source, sources[old])
+            XCTAssertEqual(cancellations[0] + cancellations[1], cycle + 1)
+        }
+        for capture in receivers {
+            XCTAssertTrue(capture.failures.isEmpty)
+            XCTAssertEqual(capture.frames.map(\.number), (1...25).map { UInt64($0) })
+            XCTAssertEqual(Set(capture.frames.flatMap { $0.points.map(\.id) }).count, 50)
+        }
+        router.unregister(sources[1].session, .stopped)
+        p.handle(glassFrame(7, (1,0.2,0.2)))
+        p.handle(glassFrame(7.03))
+        XCTAssertEqual(receivers[1].failures, [.stopped])
+        XCTAssertEqual(receivers[0].frames.count, 27)
+        XCTAssertTrue(out.events.isEmpty)
+        XCTAssertTrue(out.record.warps.isEmpty)
+    }
+
+    func testCoverCancelsOnlyTheDragAndUncoverNeedsNoNewRegistration() {
+        let (p, route, out, c) = setupRoute()
+        route.revoke(.stopped)
+        c.failures.removeAll()
+        var interruptions = [DirectEnd]()
+        let source = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
+        route.register(p.id, source: source, check: { _ in c.blocked },
+                       send: { c.frames.append($0); return true }, end: { c.failures.append($0) },
+                       interrupt: { interruptions.append($0); return true })
+        p.handle(glassFrame(1, (1,0.2,0.4)))
+        c.blocked = .covered
+        route.checkWindow()
+        p.handle(glassFrame(1.02))
+        XCTAssertEqual(interruptions, [.covered])
+        XCTAssertTrue(out.events.isEmpty)
+        p.handle(glassFrame(1.1, (2,0.3,0.4)))
+        p.handle(glassFrame(1.15))
+        XCTAssertEqual(out.count(.down), 1)
+        XCTAssertEqual(out.count(.up), 1)
+        p.tick(at: 1.8)
+        c.blocked = nil
+        p.handle(glassFrame(2, (3,0.2,0.3)))
+        p.handle(glassFrame(2.05))
+        XCTAssertTrue(c.failures.isEmpty)
+        XCTAssertEqual(c.frames.map(\.number), [1,2,3])
+        XCTAssertEqual(c.frames.compactMap { $0.points.first?.id }, [1,2])
+        XCTAssertEqual(out.count(.down), 1)
+    }
+
+    func testLostLiftOnlyEndsTheWindowWithAnActiveCapture() {
+        let (p, router, _, _) = setupRoute()
+        router.revoke(.stopped)
+        let windows = [Capture(), Capture()]
+        var front = -1
+        for index in windows.indices {
+            let source = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
+            router.register(p.id, source: source, check: { _ in front == index ? nil : .focus },
+                            send: { windows[index].frames.append($0); return true },
+                            end: { windows[index].failures.append($0) },
+                            interrupt: { _ in true })
+        }
+        p.handle(glassFrame(1, (1,0.2,0.3)))
+        p.tick(at: 3)
+        p.handle(glassFrame(3.1))
+        XCTAssertTrue(windows.allSatisfy { $0.failures.isEmpty })
+        front = 0
+        p.handle(glassFrame(4, (2,0.4,0.3)))
+        p.tick(at: 6)
+        p.handle(glassFrame(6.1))
+        XCTAssertEqual(windows[0].failures, [.timeout])
+        front = 1
+        p.handle(glassFrame(7, (3,0.2,0.3)))
+        p.handle(glassFrame(7.1))
+        XCTAssertTrue(windows[1].failures.isEmpty)
+        XCTAssertEqual(windows[1].frames.count, 2)
+    }
+
+    func testTouchStopUsesExactlyOneOrdinaryClickAndRemainsOff() {
+        let (p, route, out, c) = setupRoute()
+        route.revoke(.stopped)
+        c.failures.removeAll()
+        let source = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
+        route.register(p.id, source: source, check: { _ in .outside },
+                       send: { _ in XCTFail(); return false }, end: { c.failures.append($0) },
+                       interrupt: { _ in XCTFail(); return false })
+        p.handle(glassFrame(1, (1,0.5,0.05)))
+        p.handle(glassFrame(1.05))
+        XCTAssertTrue(c.failures.isEmpty)
+        XCTAssertEqual(out.count(.down), 1)
+        XCTAssertEqual(out.count(.up), 1)
+        route.unregister(source.session, .stopped)
+        route.setAvailable(source.session, true)
+        XCTAssertFalse(route.handles(p.id))
+        XCTAssertEqual(c.failures, [.stopped])
+    }
+
     func testFiftyCrossingsAndAlternatingLifts() throws {
         let (p, _, out, c) = setupRoute()
         var bank = SliderBank(count: 2)

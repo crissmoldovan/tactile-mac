@@ -161,6 +161,8 @@ public final class DirectClient {
     private weak var view: NSView?
     private var surface: DirectSurface?
     private var receiver: DirectReceiver?
+    private var availability = DirectAvailability()
+    private var activity: NSObjectProtocol?
     private var channel: DirectChannel?
     private var pendingResume: Task<Void, Never>?
     private var observations: [NSObjectProtocol] = []
@@ -322,16 +324,31 @@ public final class DirectClient {
         link.onMessage = { [weak self] message in self?.receive(message) }
         link.onTick = { [weak self] in self?.validate() }
         let center = NotificationCenter.default
-        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
+        for name in [NSWindow.willCloseNotification,
                      NSWindow.didMoveNotification, NSWindow.didResizeNotification,
                      NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification] {
             observations.append(center.addObserver(forName: name, object: view.window, queue: .main) { [weak link] _ in
                 MainActor.assumeIsolated { link?.finish(.focus) }
             })
         }
-        for name in [NSApplication.didResignActiveNotification, NSApplication.didChangeScreenParametersNotification] {
+        for name in [NSApplication.didChangeScreenParametersNotification] {
             observations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak link] _ in
                 MainActor.assumeIsolated { link?.finish(.focus) }
+            })
+        }
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSWindow.didChangeOcclusionStateNotification, NSWindow.willBeginSheetNotification,
+                     NSWindow.didEndSheetNotification, NSApplication.didBecomeActiveNotification,
+                     NSApplication.didResignActiveNotification] {
+            let appEvent = name == NSApplication.didBecomeActiveNotification || name == NSApplication.didResignActiveNotification
+            let resign = name == NSApplication.didResignActiveNotification || name == NSWindow.didResignKeyNotification
+                || name == NSWindow.willBeginSheetNotification
+            observations.append(center.addObserver(forName: name, object: appEvent ? nil : view.window,
+                                                   queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if resign { self?.setAvailable(false) }
+                    else { self?.validate() }
+                }
             })
         }
         guard link.send(.request(registration)) else {
@@ -359,32 +376,58 @@ public final class DirectClient {
 
     deinit {
         pendingResume?.cancel()
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
         for token in observations { NotificationCenter.default.removeObserver(token) }
     }
 
-    @discardableResult
-    private func validate() -> Bool {
-        guard let view, let surface, let current = try? DirectSurface.read(view) else {
-            channel?.finish(.focus)
-            return false
+    private func cancelCaptures(_ reason: DirectEnd) {
+        if let changes = receiver?.interrupt(reason, now: ProcessInfo.processInfo.systemUptime),
+           !changes.events.isEmpty { batch(changes) }
+    }
+
+    private func setAvailable(_ value: Bool) {
+        guard let channel, receiver != nil, availability.change(to: value) else { return }
+        guard channel.send(.availability(value)) else { channel.finish(.transport); return }
+        if !value { cancelCaptures(.focus) }
+    }
+
+    private func validate() {
+        guard let view, let surface, view.window != nil else { channel?.finish(.stopped); return }
+        guard let current = try? DirectSurface.read(view) else {
+            setAvailable(false)
+            return
         }
-        guard current == surface else { channel?.finish(.geometry); return false }
-        return true
+        guard current == surface else { channel?.finish(.geometry); return }
+        setAvailable(true)
     }
 
     private func receive(_ message: DirectMessage) {
-        guard let channel, let surface, validate() else { return }
+        guard let channel, let surface else { return }
         switch message {
         case .ready(let source) where receiver == nil && source.display == surface.display:
             receiver = DirectReceiver(source: source)
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                             reason: "Maintaining a registered touch window")
+            validate()
+            guard self.channel === channel else { return }
             directLog.notice("Client session open")
             status(.ready(source))
+        case .availability(let value) where receiver != nil:
+            guard availability.confirm(value) else { channel.finish(.invalid); return }
+        case .interrupted(let reason) where receiver != nil:
+            guard reason == .focus || reason == .covered || reason == .leftControls else {
+                channel.finish(.invalid)
+                return
+            }
+            cancelCaptures(reason)
         case .frame(let frame):
+            validate()
+            guard self.channel === channel else { return }
             let now = ProcessInfo.processInfo.systemUptime
             do {
-                guard let changes = try receiver?.receive(frame, now: now)
+                guard let changes = try receiver?.receive(frame, now: now, deliver: availability.canDeliver)
                 else { throw DirectEnd.invalid }
-                batch(changes)
+                if availability.canDeliver { batch(changes) }
             } catch {
                 let reason = error as? DirectEnd ?? .invalid
                 if reason == .timeout {
@@ -407,6 +450,9 @@ public final class DirectClient {
             batch(changes)
         }
         receiver = nil
+        availability = DirectAvailability()
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
         channel = nil
         surface = nil
         view = nil
