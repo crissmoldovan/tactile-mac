@@ -241,12 +241,14 @@ final class DirectRoutingTests: XCTestCase {
     }
 
     private func setupRoute(rejection: RejectionRules = .none, mapping: TouchMapping? = nil,
+                            pointerReturn: PointerReturn = .backWhereItWas,
                             check: @escaping ([CGPoint]) -> DirectEnd? = { _ in nil })
         -> (TouchPipeline, DirectRouter, RecordingOutputs, Capture) {
         let outputs = RecordingOutputs()
         let route = DirectRouter()
         let capture = Capture()
-        var driving = DeskFixture.driving(on: DeskFixture.hdmi, diagonal: 23.8, rejection: rejection)
+        var driving = DeskFixture.driving(on: DeskFixture.hdmi, diagonal: 23.8,
+                                          pointerReturn: pointerReturn, rejection: rejection)
         if let mapping { driving.mapping = mapping }
         let pipeline = TouchPipeline(id: DeskFixture.ilitekID, driving: driving,
                                      outputs: outputs, cancelOther: { _, _ in XCTFail() })
@@ -381,7 +383,12 @@ final class DirectRoutingTests: XCTestCase {
     }
 
     func testTapToFocusThenImmediateFreshDragDoesNotBecomeADoubleClick() {
-        let (p, router, out, capture) = setupRoute()
+        checkQuickReturn(.backWhereItWas, expected: [DeskFixture.pointerHome])
+        checkQuickReturn(.staysWhereTouched, expected: [])
+    }
+
+    private func checkQuickReturn(_ mode: PointerReturn, expected: [CGPoint]) {
+        let (p, router, out, capture) = setupRoute(pointerReturn: mode)
         router.revoke(.stopped)
         capture.failures.removeAll()
         let source = DirectSource(touchscreen: UUID(), display: p.driving.displayID)
@@ -397,14 +404,15 @@ final class DirectRoutingTests: XCTestCase {
         XCTAssertFalse(p.canStartDirect)
         router.setAvailable(source.session, true)
         let events = out.events.count
-        let warps = out.record.warps.count
+        XCTAssertTrue(out.record.warps.isEmpty)
         p.handle(glassFrame(1.13, (2,0.3,0.3)))
+        XCTAssertEqual(out.record.warps, expected)
         p.handle(glassFrame(1.17, (2,0.3,0.5), (3,0.7,0.4)))
         p.handle(glassFrame(1.20))
         p.tick(at: 2)
         XCTAssertEqual(capture.frames.map { $0.points.count }, [1,2,0])
         XCTAssertEqual(out.events.count, events)
-        XCTAssertEqual(out.record.warps.count, warps)
+        XCTAssertEqual(out.record.warps, expected)
         XCTAssertNil(out.arbiter.owner)
         XCTAssertTrue(capture.failures.isEmpty)
     }

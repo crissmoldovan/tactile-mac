@@ -267,7 +267,7 @@ public final class TouchPipeline {
                               && sessionEndDue == nil && !ownsOpenSwipe
                               && driving.options.fingerLimit != 1 && driving.mapping.content == nil,
                           rejected: filter.mustCancel, beforeCapture: {
-                              if settlingTap { cancelInFlight(at: frame.time, because: .takenOver) }
+                              if settlingTap { carryOut(engine.finishSettlingTap(), at: frame.time) }
                           }) {
             return
         }

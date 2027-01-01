@@ -128,6 +128,29 @@ final class DirectEligibilityTests: XCTestCase {
         XCTAssertFalse(WindowEligibility.isSystemServer(getpid()))
     }
 
+    func testSeveralSmallOverlapsOnOneSliderStillBlockUntilAllRealWindowsLeave() {
+        let screen = CGRect(x: 0, y: 0, width: 720, height: 480)
+        let surface = DirectSurface(window: 7, display: 2, screen: screen, bounds: screen,
+                                    region: screen.insetBy(dx: 20, dy: 20), scale: 1)
+        let patch = CGRect(x: 350, y: 230, width: 28, height: 40)
+        func row(_ number: Int, _ pid: pid_t, _ level: Int32, _ bounds: CGRect) -> [String: Any] {
+            [kCGWindowNumber as String: number, kCGWindowOwnerPID as String: pid,
+             kCGWindowLayer as String: level, kCGWindowBounds as String: bounds.dictionaryRepresentation]
+        }
+        let target = row(7, 42, 0, screen)
+        let cursor = row(8, 468, CGWindowLevelForKey(.cursorWindow), patch)
+        let menu = row(9, 468, CGWindowLevelForKey(.mainMenuWindow), patch)
+        let notice = row(10, 52, CGWindowLevelForKey(.statusWindow), patch)
+        for (stack, expected) in [([cursor, menu, notice], [9]), ([cursor, notice, menu], [10]),
+                                  ([cursor, notice], [10]), ([cursor, menu], [9]), ([cursor], [])] {
+            var blockers: [Int] = []
+            let reason = WindowEligibility.evaluate(surface, pid: 42, points: [CGPoint(x: 0.5, y: 0.5)],
+                isWindowServer: { $0 == 468 }, windows: stack + [target]) { blockers.append($0.window ?? -1) }
+            XCTAssertEqual(reason, expected.isEmpty ? nil : .covered)
+            XCTAssertEqual(blockers, expected)
+        }
+    }
+
     func testLocalCursorOwnerCanBeVerifiedWithoutOpeningAWindow() throws {
         let cursor = CGWindowLevelForKey(.cursorWindow)
         let rows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]

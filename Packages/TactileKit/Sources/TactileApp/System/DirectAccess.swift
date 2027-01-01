@@ -353,13 +353,21 @@ struct WindowObstruction: Equatable {
 /// Window numbers are meaningful only with the authenticated process and
 /// display. Even another window of that process can obscure the controls.
 enum WindowEligibility {
+    // proc_pidpath can report the versioned path behind Resources. Resolve
+    // only the trusted system path, once. Never follow a caller's symlink.
+    private static let serverPaths: Set<String> = {
+        let systemPath = "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+        let resolved = URL(fileURLWithPath: systemPath).resolvingSymlinksInPath().path
+        return [systemPath, resolved]
+    }()
+
     // A window name, shape or level alone can't identify the system pointer.
     // If the process path isn't available, keep treating the row as coverage.
     static func isSystemServer(_ pid: pid_t) -> Bool {
         guard pid > 0 else { return false }
         var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
-        return String(cString: path) == "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+        return serverPaths.contains(String(cString: path))
     }
 
     @MainActor static func live(_ surface: DirectSurface, pid: pid_t, points: [CGPoint],
