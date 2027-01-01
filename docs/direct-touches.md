@@ -13,6 +13,8 @@ An application may request the individual fingers on **one paired touchscreen** 
 
 ## Guided setup
 
+Include a readable `CFBundleDisplayName` or `CFBundleName` in the signed app. Tactile reads the app name from the signed bundle and the publisher from the Developer ID Application certificate. If either is missing or unreadable, a new approval request ends with `.invalid`. Never ask anyone to paste signing details. Display names do not determine access.
+
 The receiver owns its explanation and install button. The reference implementation is in `DirectSliderDemo/SliderPanel.swift`. Offer ordinary mouse operation if setup is declined. Link the Swift product below. Keep all setup and access decisions in native code.
 
 * Call `await DirectInstallation.check()` for local discovery. An untrusted or unreadable copy stops setup. Ask the operator to check the copy in Finder and move any incomplete installation aside before retrying. Never open or replace it automatically. For an older official copy, use `try await DirectInstallation.open()` and explain **Check for Updates**. Run discovery again after updating.

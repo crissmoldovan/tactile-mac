@@ -184,6 +184,7 @@ public final class SliderPanel: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     static func setupHint(_ reason: DirectEnd) -> String {
         switch reason {
+        case .invalid: "Tactile couldn’t verify the app, publisher or window. Check the display and use the latest official apps."
         case .rejected: "Access wasn’t granted. Wait one minute, then choose Set Up Multi-Touch."
         case .timeout, .focus: "Bring the sliders to the front. If approval closed, wait one minute before trying again."
         case .transport: "Bring the sliders to the front, then choose Set Up Multi-Touch. Keep Tactile open."

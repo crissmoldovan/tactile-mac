@@ -208,6 +208,8 @@ final class DirectRoutingTests: XCTestCase {
             XCTAssertFalse(hint.contains("Lift"))
         }
         XCTAssertTrue(SliderPanel.setupHint(.transport).contains("Set Up Multi-Touch"))
+        XCTAssertTrue(SliderPanel.setupHint(.invalid).contains("publisher"))
+        XCTAssertTrue(SliderPanel.setupHint(.invalid).contains("display"))
         XCTAssertTrue(SliderPanel.connectionHint(.transport).contains("Set Up Multi-Touch"))
         XCTAssertFalse(SliderPanel.endHint(.rejected).contains("one minute"))
     }
